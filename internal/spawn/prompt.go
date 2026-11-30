@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"text/template"
+
+	"github.com/benlocal/team-worker/skills"
 )
 
 type PromptParams struct {
@@ -43,7 +45,11 @@ func (p PromptParams) IsLeader() bool { return p.AgentName != "" && p.AgentName 
 //go:embed prompt.md
 var promptText string
 
-var promptTemplate = template.Must(template.New("prompt.md").Parse(promptText))
+var promptTemplate = template.Must(template.New("prompt.md").Funcs(template.FuncMap{
+	"interrogate": skills.Interrogate,
+}).Parse(promptText))
+
+var protocolVersion = fmt.Sprintf("%x", sha256.Sum256([]byte(promptText+skills.Interrogate())))
 
 // BuildPrompt writes an agent's first message: who it is, where it works,
 // the team's shared instructions, its task, and how to coordinate.
@@ -57,6 +63,6 @@ func BuildPrompt(p PromptParams) string {
 }
 
 // ProtocolVersion identifies the embedded coordination instructions.
-func ProtocolVersion() string { return fmt.Sprintf("%x", sha256.Sum256([]byte(promptText))) }
+func ProtocolVersion() string { return protocolVersion }
 
 func (p PromptParams) ProtocolVersion() string { return ProtocolVersion() }

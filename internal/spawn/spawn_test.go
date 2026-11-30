@@ -214,6 +214,14 @@ func TestBuildPromptPicksProtocolByRole(t *testing.T) {
 		strings.Contains(leader, "## Worker Loop Protocol") || strings.Contains(leader, "inbox send demo lead") {
 		t.Errorf("leader prompt has the wrong protocol:\n%s", leader)
 	}
+	for _, section := range []string{"name: interrogate\n", "## 3. 逐条重跑\n", "# 固定评审输入\n"} {
+		if strings.Count(leader, section) != 1 {
+			t.Errorf("leader prompt should include %q once", section)
+		}
+		if strings.Contains(worker, section) {
+			t.Errorf("worker prompt includes leader skill section %q", section)
+		}
+	}
 	if !strings.HasSuffix(worker, "keep working until you can stop.\n") || !strings.HasSuffix(leader, "plain workspace directories stay.\n") {
 		t.Errorf("prompts should end with one newline")
 	}

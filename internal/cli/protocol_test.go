@@ -32,7 +32,7 @@ func TestAgentProtocolReadAckAndRoleContext(t *testing.T) {
 	if err = json.Unmarshal([]byte(out), &p); err != nil {
 		t.Fatal(err)
 	}
-	if p.State != nil || !strings.Contains(p.Content, "Worker Loop Protocol") || !strings.Contains(p.Content, "Shared bounded scope") || !strings.Contains(p.Content, "Preserve delivered evidence") {
+	if p.State != nil || !strings.Contains(p.Content, "Worker Loop Protocol") || !strings.Contains(p.Content, "Shared bounded scope") || !strings.Contains(p.Content, "Preserve delivered evidence") || strings.Contains(p.Content, `<skill name="interrogate">`) {
 		t.Fatalf("bad inspection context: %+v", p)
 	}
 	if _, ok := h.run("agent", "protocol", "ack", "demo", "alice", "--run-id", a.RunID, "--version", p.Version); ok {
@@ -57,5 +57,8 @@ func TestAgentProtocolReadAckAndRoleContext(t *testing.T) {
 	p, err = h.api.AgentProtocol(context.Background(), "demo", "leader", nil)
 	if err != nil || !strings.Contains(p.Content, "Leader Protocol") || strings.Contains(p.Content, "Worker Loop Protocol") {
 		t.Fatalf("wrong leader rules: %+v %v", p, err)
+	}
+	if !strings.Contains(p.Content, `<skill name="interrogate">`) || !strings.Contains(p.Content, "# 固定评审输入") {
+		t.Fatal("the leader's refreshed protocol is missing the review workflow or its reference")
 	}
 }

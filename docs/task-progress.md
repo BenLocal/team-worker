@@ -115,7 +115,7 @@ team-worker task create demo "Check the next release" --parent <goal-id> --owner
 
 ## 运行中读取新版协作规则
 
-通用提示词以嵌入模板的 SHA-256 标识版本。daemon 更新版本时，通过现有收件箱通知运行中的成员读取；相同版本重启 daemon 不重复通知。当前进程、Run ID 和任务归属保持不变。
+协作规则版本由提示词模板和内置 skill 的内容计算 SHA-256 得出。daemon 更新版本时，通过现有收件箱通知运行中的成员读取；相同版本重启 daemon 不重复通知。当前进程、Run ID 和任务归属保持不变。
 
 ```bash
 team-worker agent protocol show demo alice --run-id "$TEAM_WORKER_RUN_ID"

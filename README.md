@@ -150,6 +150,8 @@ Web 看板使用与 CLI HTTP 调用相同的 Key，本机用 `team-worker key sh
 
 [`skills/teamworker`](skills/teamworker/SKILL.md) 用于从团队外部远程操作已部署的团队（查看看板、派任务、等结果）。
 
+每位 Leader 的协作规则都内置 `interrogate`。需要多位评审独立复现失败场景时，向 Leader 提出 `/interrogate <评审范围>`，或直接说明要并行复现哪些改动。Leader 逐条重跑后汇报已验证的发现。 [`interrogate` skill](skills/interrogate/SKILL.md)
+
 ## 参考
 
 - [docs/reference.md](docs/reference.md)：环境变量、数据目录、HTTP 远程调用、日志参数和全部 API。

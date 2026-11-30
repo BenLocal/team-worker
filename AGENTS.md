@@ -52,6 +52,7 @@
 
 ## 📇 项目 Skill 索引（全仓 SKILL.md，脚本生成）
 <!-- SKILLS:START -->
+- **interrogate** — 用户要求运行 /interrogate 或让多个评审独立复现改动或方案的失败场景时使用 （`skills/interrogate`）
 - **teamworker** — 从团队外部远程操作已部署的 team-worker 多 Agent 团队（替代原 ClawTeam OpenAPI）：查看团队和看板、给成员派任务、给 Leader 发消息、等任务完成、查 Agent… （`skills/teamworker`）
 <!-- SKILLS:END -->
 

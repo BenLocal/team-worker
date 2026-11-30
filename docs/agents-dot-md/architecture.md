@@ -38,7 +38,7 @@ team-worker board serve ──> internal/board (同一看板的独立进程，�
 | `internal/proc` | 探测与停止 agent 进程（tmux / subprocess 两种后端） | `model`、`tmux` | `store`、`server` |
 | `internal/agent` | Agent CLI 适配器的通用行为：启动参数、提示词投递、hook 配置、用户 TOML 适配器；不写死任何具体 CLI | 标准库 + `BurntSushi/toml` | 其他 internal 包 |
 | `internal/agent/builtin` | 内置适配器，每个 CLI 一个文件（claude、codex、pi 等），pi 扩展脚本也在这里；`Registry()` / `Load()` 是取适配器的入口 | `agent` | 其他 internal 包 |
-| `internal/spawn` | 准备环境、按 CLI 适配器启动 agent，处理启动界面与 prompt 粘贴 | `tmux`、`agent`、`agent/builtin` | `store`、`server`、`client` |
+| `internal/spawn` | 准备环境、按 CLI 适配器启动 agent，处理启动界面与 prompt 粘贴 | `tmux`、`agent`、`agent/builtin`、`skills`（内置提示词资源） | `store`、`server`、`client` |
 | `internal/templates` | 读取 `~/.team-worker/templates` 下的 TOML 团队模板 | 标准库 + `BurntSushi/toml` | 其他 internal 包 |
 | `internal/board` | 只读 Web 看板（页面 `embed` 进二进制），成员画面经 daemon 的 screen 接口读取 | `client`、`model`、`config` | `store`、`server`、`proc`、`tmux` |
 | `internal/workspace` | Agent 的 git worktree：创建、checkpoint、全部或全不的合并、清理，以及 context 用到的 diff、改动行和提交记录；只由 daemon（runner、server）使用 | 标准库与 git 命令 | `cli`、`client` |
