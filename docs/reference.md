@@ -38,7 +38,7 @@ team-workerd.log      自动拉起时的服务日志（按大小轮转，旧文�
 team-workerd.out      自动拉起时的启动错误和崩溃输出
 workspaces/<team>/<agent>/   spawn 创建的 Agent 工作目录
 logs/<team>/<agent>.log      subprocess 后端的 Agent 输出
-run/                  tmux 后端启动时临时写入的环境变量文件，读完即删
+run/                  适配器在 Agent 启动前写入的文件
 ```
 
 ## HTTP 远程调用
@@ -108,7 +108,7 @@ python3 scripts/verify-http.py --bin-dir bin
 
 ## Web 看板访问
 
-Web 看板由 team-workerd 直接提供：`--board`（环境变量 `TEAM_WORKER_BOARD=1`）让它在 `--listen` 的同一个端口上提供看板，`/v1/` 仍是 API，其他路径是看板，看板的数据在进程内读取。不开 `--board` 时 daemon 不提供网页。`team-worker board serve` 仍然保留，用于在另一台机器上连远程 daemon（设置 `TEAM_WORKER_SERVER_URL`，或用 `--remote <名字>`）查看：它是纯客户端，没有实时终端，各成员的画面由 daemon 读出后定时刷新显示。实时终端（接 tmux 窗口）只在 `team-workerd --board` 提供的看板上有。
+Web 看板由 team-workerd 直接提供：`--board`（环境变量 `TEAM_WORKER_BOARD=1`）让它在 `--listen` 的同一个端口上提供看板，`/v1/` 仍是 API，其他路径是看板，看板的数据在进程内读取。不开 `--board` 时 daemon 不提供网页。`team-worker board serve` 仍然保留，用于在另一台机器上连远程 daemon（设置 `TEAM_WORKER_SERVER_URL`，或用 `--remote <名字>`）查看：它是纯客户端，没有实时终端，各成员的画面由 daemon 读出后定时刷新显示。实时对话视图（接 Codex app-server 的事件流）只在 `team-workerd --board` 提供的看板上有。
 
 Web 看板访问需使用与 CLI HTTP 调用相同的 Key，`board serve` 默认只监听 127.0.0.1；连远程 daemon 时，登录用的就是配置里这个远程的 API Key。默认 Key 自动生成并保存在 SQLite 中，重启复用；可在本机通过 `team-worker key show` 查看。页面登录后，`Service keys` 可查看 Magpie Web Key，默认遮挡并支持显示、复制。 `team-workerd --board-link NAME=URL` 或 `board serve --link NAME=URL`（可重复）在页面顶部显示到其他服务的链接按钮，例如 `--board-link Docs=https://example.com`；daemon 也可以用环境变量 `TEAM_WORKER_BOARD_LINKS`（逗号分隔）。反向代理把看板放在子路径下时，用 `TEAM_WORKER_WEB_BASE_PATH` 指定前缀，例如 `/team-worker`。
 
@@ -237,7 +237,7 @@ team-workerd 记录这些事件：
 | `GET /v1/teams/{team}/agents/{name}/screen?lines=N` | 成员实时输出流（或日志）当前尾部内容 |
 | `GET /v1/teams/{team}/agents/{name}/transcript?thread_id=&limit=N` | 从独立对话库 `transcripts.db` 读取成员的 session 与对话记录 |
 | `POST /v1/teams/{team}/costs/sync?agent=...` | 从 daemon 那台机器上的原生会话文件记录 token 用量 |
-| `POST /v1/agents/restore` | 续接所有团队里没有停止意图、记录为运行中或中断退出（退出码 -1，手动关掉的 tmux 窗口也算）、进程已不在、保存了会话的成员（daemon 启动时自动执行一次），返回每个成员的结果 `model.RestoredAgent` |
+| `POST /v1/agents/restore` | 续接所有团队里没有停止意图、记录为运行中或中断退出（退出码 -1，比如 supervisor 被关停信号结束）、进程已不在、保存了会话的成员（daemon 启动时自动执行一次），返回每个成员的结果 `model.RestoredAgent` |
 | `POST /v1/launch` | 按模板建团队并启动全部成员（`model.LaunchRequest`；`templateText` 是客户端读出的模板文件内容） |
 | `GET/PUT /v1/profiles` | 读取 / 整体保存 daemon `config.json` 里的运行配置和端点预设（`profile`、`preset` 命令用它） |
 | `POST /v1/profiles/{name}/test` | 在 daemon 上用一句短提示运行一次该 profile（请求体 `prompt`、`cwd`），返回命令、退出码和输出 |

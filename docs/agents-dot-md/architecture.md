@@ -20,7 +20,7 @@ team-workerd --board ──> internal/board (只读 Web 看板，挂在 daemon �
 team-worker board serve ──> internal/board (同一看板的独立进程，用于在另一台机器上查看远程 daemon；画面经 daemon 的 screen 接口读取)
 ```
 
-- 部署形态：单机两进程，外加按需启动的 agent 进程（tmux 窗口或后台子进程）。`cmd/team-workerd` 是常驻服务，`cmd/team-worker` 是 CLI，二进制放在同一目录或都在 `PATH`。
+- 部署形态：单机两进程，外加按需启动的 agent 进程（Codex app-server 或后台子进程）。`cmd/team-workerd` 是常驻服务，`cmd/team-worker` 是 CLI，二进制放在同一目录或都在 `PATH`。
 - 进程边界：只有 `team-workerd` 打开数据库；CLI 经 socket 或带 API Key 的 HTTP 调 API，不直接读写 SQLite。同一数据目录靠 `team-workerd.lock`（flock）保证只有一个服务。
 - Web 看板放在 daemon 里（`--board`，挂在 `--listen` 端口，`/v1/` 之外的路径）：少一个进程，看板和 API 版本始终一致。看板通过进程内 transport（`server.LocalClient`）调用 API，权限等同本机 socket；它缓冲完整响应，不能用于长轮询。实时终端的 goroutine 捕获 panic，只断开当前终端，不影响 daemon。`board serve` 保留给在另一台机器上查看远程 daemon 的场景。
 
@@ -47,7 +47,7 @@ team-worker board serve ──> internal/board (同一看板的独立进程，�
 | `internal/board/live` | 看板的实时输出流：WebSocket 订阅 `appserver.Manager` 并支持发消息与中断 turn，只由 daemon 的看板使用 | `client`、`appserver`、`model` | `cli` |
 | `internal/cli` | cobra 命令、人类可读输出与 `--json`；纯客户端，`supervise.go`、`hook.go` 是兼容保留部分 | `client`、`model`、`config`、`board`、`profile`、`templates`、`agent`、`agent/builtin`、`store`（仅复用 `*Input` 类型）；`imports_test.go` 检查禁止引入 daemon 专属包 | `store` 的读写方法、`server`、`runner`、`appserver`（测试除外） |
 
-- 依赖方向硬规则：`cli → client → (HTTP/socket) → server → store → model`，单向。team-workerd 是服务端，所有实际工作都由它做：启动、续接、停止成员，看终端，读原生会话文件，调度 harness，都在 `server` / `runner` 里用 `spawn` / `proc` / `tmux` 完成；team-worker 只是客户端，CLI 里不碰进程和本机文件（客户端读出 `--task-file` 这类文件内容再发过去除外），本地和远程只差传输方式。业务规则只写在 `store`，`server` 只做参数解析和错误码映射，`cli` 只做展示。
+- 依赖方向硬规则：`cli → client → (HTTP/socket) → server → store → model`，单向。team-workerd 是服务端，所有实际工作都由它做：启动、续接、停止成员，看终端，读原生会话文件，调度 harness，都在 `server` / `runner` 里用 `spawn` / `proc` / `appserver` 完成；team-worker 只是客户端，CLI 里不碰进程和本机文件（客户端读出 `--task-file` 这类文件内容再发过去除外），本地和远程只差传输方式。业务规则只写在 `store`，`server` 只做参数解析和错误码映射，`cli` 只做展示。
 - `cli_test.go` 例外：用 `httptest` + `server.New(store)` 搭真实服务端做端到端测试。
 
 ## 三、分层约定
@@ -70,12 +70,12 @@ team-worker board serve ──> internal/board (同一看板的独立进程，�
 4. 提交后 `OnChange` → `Hub.Notify`，唤醒所有在等的长轮询请求。
 
 **启动一个 agent（spawn）**
-1. `team-worker spawn ...`（`internal/cli/spawn.go`）先准备原生会话命令、适配器和环境，再预登记本轮 Run ID 与会话元数据，最后启动 tmux 窗口或后台子进程并补齐进程信息，避免快速退出早于登记。
+1. `team-worker spawn ...`（`internal/cli/spawn.go`）先准备原生会话命令、适配器和环境，再预登记本轮 Run ID 与会话元数据，最后启动 Codex app-server 或后台子进程并补齐进程信息，避免快速退出早于登记。
 2. 普通运行的包装命令在退出时执行 `team-worker lifecycle on-exit --run-id ... --code ...`；启用 `--keepalive` 时，由隐藏的 `lifecycle supervise` 子进程管理启动界面、子进程退出和重试。
 3. `store.AgentExitedRun` 仅接受当前 Run ID 的退出回报，将进行中任务退回 `pending` 并通知 Leader。每次重试分配新 Run ID；延迟到达的旧退出回报和旧会话钩子不会影响新运行。
 4. `sessions` 按团队、成员、用户保存准确原生会话 ID、原始命令、工作目录与恢复策略，退出不删除。只记录额外环境变量的名称，手动恢复时重新提供值。app-server 成员记录 Codex 线程 ID；subprocess 的 Codex 按工作目录与注入的 Agent ID 查找唯一会话，歧义时拒绝恢复。
 5. keepalive 默认关闭，启用后连续快速退出默认最多重试 3 次，延迟指数增长至 1 分钟；运行满 1 分钟后重置连续失败计数。恢复重读团队上下文并提醒检查任务归属。主动 stop、替换、批准关闭和团队 cleanup 先写停止意图，重试登记在事务内校验旧 Run ID 与停止意图。
-6. tmux 窗口被直接关掉、退出钩子没机会执行时，`team-workerd` 每 `ReapInterval`（10 秒，`internal/server/daemon.go`）用 `proc.Probe` 扫一遍运行中的 Agent，带 Run ID 回收。监督进程本身消失后不会由 daemon 重建；用 `agent resume` 手动续接。
+6. Agent 进程被直接杀掉、来不及回报退出时，`team-workerd` 每 `ReapInterval`（10 秒，`internal/server/daemon.go`）用 `proc.Probe` 扫一遍运行中的 Agent，带 Run ID 回收。监督进程本身消失后不会由 daemon 重建；用 `agent resume` 手动续接。
 7. 工作目录默认是 `<数据目录>/workspaces/<team>/<agent>`（`config` 里拼出），`--cwd` 可覆盖。
 
 **长轮询收消息**
@@ -97,9 +97,9 @@ team-worker board serve ──> internal/board (同一看板的独立进程，�
 
 ## 六、外部依赖与集成
 
-默认通过本机 socket 访问；可选 HTTP 监听支持远程 API 调用，Key 默认由 daemon 生成并存进 SQLite，`TEAM_WORKER_API_KEY` 可覆盖。远程客户端不自动拉起 daemon，也不回退到本地 socket。spawn / proc / tmux 都由 daemon 在它所在的机器上执行（见上文「依赖方向硬规则」）。外部进程关系有两类：
+默认通过本机 socket 访问；可选 HTTP 监听支持远程 API 调用，Key 默认由 daemon 生成并存进 SQLite，`TEAM_WORKER_API_KEY` 可覆盖。远程客户端不自动拉起 daemon，也不回退到本地 socket。spawn / proc / appserver 都由 daemon 在它所在的机器上执行（见上文「依赖方向硬规则」）。外部进程关系有两类：
 
-- agent 进程：依赖 `tmux` 或直接起子进程，见上文 spawn 链路；`proc` 负责探测存活与停止。
+- agent 进程：每个成员一个 `codex app-server` 进程（`internal/appserver`），或直接起子进程，见上文 spawn 链路；`proc` 负责探测存活与停止。
 - 服务进程：CLI 拉起 `team-workerd`，先找 CLI 同目录下的二进制，再查 `PATH`，`Setsid` 脱离终端，日志写 `team-workerd.log`，5 秒内健康检查不通则报错。
 
 ## 七、关键设计决策与取舍

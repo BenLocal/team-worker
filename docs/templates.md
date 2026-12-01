@@ -214,4 +214,4 @@ owner = "candidate-b"
 
 - 改完模板，先用 `team-worker template show <name>` 检查成员和依赖关系对不对。
 - 不想真的调用模型时，在 `--` 后面换成一个简单脚本，先把流程跑通：`team-worker launch <name> -t try-1 -- ./fake-agent.sh`。脚本可以读取 `TEAM_WORKER_AGENT_NAME` 等环境变量，再调用 `team-worker task update` 之类的命令。
-- 试完用 `team-worker team cleanup <team> --force` 删除团队数据。还在运行的 Agent 用 `team-worker agent stop` 停止，或者直接关掉 tmux 会话。
+- 试完用 `team-worker team cleanup <team> --force` 删除团队数据。还在运行的 Agent 用 `team-worker agent stop` 停止。

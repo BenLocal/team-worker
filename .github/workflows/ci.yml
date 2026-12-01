@@ -37,10 +37,6 @@ jobs:
           cache: npm
           cache-dependency-path: internal/board/web/package-lock.json
 
-      # The live-terminal tests drive a real tmux server and skip without one.
-      - name: Install tmux
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux
-
       # The board page is embedded into the binaries; without it the board
       # tests that need the page are skipped.
       - name: Build the board page

@@ -170,7 +170,7 @@ team-worker harness task my-team "实现标签接口" -d "按 spec.md 第 2 节"
 
 评审结论为 `fail` 时，推进会把这一轮退回 execute：尝试次数加一，历史记为 `rolled_back`，自动建一个带评审反馈的返工任务，并把反馈发给本轮的执行者。尝试次数达到 `--max-attempts`（默认 2）后再失败，这一轮记为 failed。
 
-`harness conduct` 每次轮询都从数据库重新读取状态，所以中途可以在别处手动 approve、advance 或 abort。它为当前阶段补齐需要的角色 Agent（名字如 `executor-3fa9c1`，用 `spawn tmux --keepalive` 启动，并记录在这一轮里，重新运行 conduct 不会重复启动），停掉已结束阶段的 Agent，在这一轮完成、失败或中止后退出。`harness abort` 会停掉这一轮仍在运行的 Agent。`harness status --json` 的字段沿用 ClawTeam 的下划线写法（`harness_id`、`can_advance`、`gate_reason` 等）。
+`harness conduct` 每次轮询都从数据库重新读取状态，所以中途可以在别处手动 approve、advance 或 abort。它为当前阶段补齐需要的角色 Agent（名字如 `executor-3fa9c1`，以 app-server 后端加 `--keepalive` 启动，并记录在这一轮里，重新运行 conduct 不会重复启动），停掉已结束阶段的 Agent，在这一轮完成、失败或中止后退出。`harness abort` 会停掉这一轮仍在运行的 Agent。`harness status --json` 的字段沿用 ClawTeam 的下划线写法（`harness_id`、`can_advance`、`gate_reason` 等）。
 
 ## 团队快照
 

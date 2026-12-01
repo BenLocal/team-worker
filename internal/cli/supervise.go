@@ -23,11 +23,11 @@ import (
 )
 
 func (a *app) superviseCmd() *cobra.Command {
-	var team, name, runID, paste string
+	var team, name, runID string
 	cmd := &cobra.Command{Use: "supervise", Hidden: true, Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 		defer cancel()
-		if err := a.supervise(ctx, team, name, runID, paste, args); err != nil {
+		if err := a.supervise(ctx, team, name, runID, args); err != nil {
 			return a.fail(err)
 		}
 		return nil
@@ -35,7 +35,6 @@ func (a *app) superviseCmd() *cobra.Command {
 	cmd.Flags().StringVar(&team, "team", "", "Team name")
 	cmd.Flags().StringVar(&name, "agent", "", "Agent name")
 	cmd.Flags().StringVar(&runID, "run-id", "", "Current run id")
-	cmd.Flags().StringVar(&paste, "paste", "", "Initial prompt to paste after startup")
 	for _, flag := range []string{"team", "agent", "run-id"} {
 		cmd.MarkFlagRequired(flag)
 	}
@@ -53,7 +52,7 @@ func waitRetry(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-func (a *app) supervise(ctx context.Context, team, name, runID, paste string, command []string) error {
+func (a *app) supervise(ctx context.Context, team, name, runID string, command []string) error {
 	c := a.client()
 	user := config.IdentityFromEnv().User
 	defer func() {
@@ -286,7 +285,7 @@ func (a *app) supervise(ctx context.Context, team, name, runID, paste string, co
 			}
 			return err
 		}
-		command, paste = plan.Args, plan.Paste
+		command = plan.Args
 		stdin = nil
 		if plan.Stdin != "" {
 			stdin = strings.NewReader(plan.Stdin)
