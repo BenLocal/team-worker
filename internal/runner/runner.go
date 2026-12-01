@@ -373,7 +373,10 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 				s := sessionBase
 				s.SessionID = threadID
 				s.Source = "app-server"
-				_, _ = c.SaveSession(context.Background(), s)
+				if _, err := c.SaveSession(context.Background(), s); err != nil {
+					// Without the thread id the agent cannot be resumed later.
+					slog.Default().Warn("save app-server thread id", "team", teamName, "agent", agentName, "err", err)
+				}
 			},
 			OnActivity: func(activity string) {
 				_ = c.SetAgentActivity(context.Background(), teamName, agentName, runID, model.AgentActivity(activity))
@@ -387,7 +390,9 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 				if err != nil || cur.RunID != runID || cur.StopRequested {
 					return
 				}
-				_, _ = c.AgentExitedRun(bg, teamName, agentName, runID, exitCode)
+				if _, err := c.AgentExitedRun(bg, teamName, agentName, runID, exitCode); err != nil {
+					slog.Default().Warn("record app-server exit", "team", teamName, "agent", agentName, "err", err)
+				}
 				if keepAlive {
 					go restartAppServerAgent(e, restart)
 				}
@@ -526,6 +531,22 @@ func BuildMemberInstructions(ctx context.Context, c *client.Client, teamName, na
 		return "", err
 	}
 	leader := leaderOf(team)
+	// Rebuild the same sections spawn gave the session: its recorded
+	// worktrees and, when it has some, the other agents' git context.
+	recorded, err := c.ListWorkspaces(ctx, teamName, member.Name)
+	if err != nil {
+		return "", err
+	}
+	var worktrees []spawn.Worktree
+	for _, w := range recorded {
+		worktrees = append(worktrees, spawn.Worktree{Path: w.WorktreePath, Repo: w.RepoRoot, Branch: w.BranchName, Base: w.BaseBranch})
+	}
+	gitContext := ""
+	if len(worktrees) > 0 {
+		if text, err := c.ContextInject(ctx, teamName, member.Name, ""); err == nil && !strings.HasPrefix(text, "No cross-agent context") {
+			gitContext = text
+		}
+	}
 	base := spawn.BuildPrompt(spawn.PromptParams{
 		AgentName:    member.Name,
 		AgentID:      member.AgentID,
@@ -534,13 +555,17 @@ func BuildMemberInstructions(ctx context.Context, c *client.Client, teamName, na
 		Leader:       leader,
 		User:         member.User,
 		Workspace:    cwd,
+		Worktrees:    worktrees,
 		TeamPrompt:   teamPrompt,
 		Task:         agentPrompt,
+		Context:      gitContext,
 		PlanRequired: member.PlanRequired,
 	})
+	// Without personal memory the instructions would drop sections the
+	// session already has, so a failure skips this update instead.
 	personal, err := c.Memory(ctx, model.MemoryIdentity{Team: teamName, Name: member.Name, User: member.User}, "prepare", model.MemoryRequest{DryRun: true})
 	if err != nil {
-		return base, nil
+		return "", fmt.Errorf("read personal memory: %w", err)
 	}
 	return base + personal.Context, nil
 }
