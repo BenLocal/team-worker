@@ -19,6 +19,16 @@ func Alive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
+// KillGroup sends SIGKILL to the process group led by pid. A group that is
+// already gone is not an error.
+func KillGroup(pid int) error {
+	err := syscall.Kill(-pid, syscall.SIGKILL)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	return err
+}
+
 // TerminateGroup sends SIGTERM to the process group led by pid. A group that
 // is already gone is not an error.
 func TerminateGroup(pid int) error {

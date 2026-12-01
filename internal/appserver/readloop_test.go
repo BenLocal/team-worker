@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestReadLinesDropsOversizedLines(t *testing.T) {
@@ -127,5 +128,38 @@ func TestSendMessageTimesOutOnHungServer(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 4*time.Second {
 		t.Fatalf("SendMessage took %v; want it bounded by rpcTimeout", elapsed)
+	}
+}
+
+// TestCrashDuringStartIsNotReportedAsExit checks that a process dying in the
+// handshake only fails Start: OnExit would make keepalive restart an agent
+// whose start the caller already treats as failed.
+func TestCrashDuringStartIsNotReportedAsExit(t *testing.T) {
+	mock := writeMockCodex(t)
+	mgr := NewManager()
+	defer mgr.Close()
+	exits := make(chan bool, 1)
+	_, err := mgr.Start(context.Background(), StartConfig{
+		Key: "demo/crash", RunID: "run-1", Command: []string{mock},
+		Cwd: t.TempDir(), Env: append(os.Environ(), "MOCK_EXIT_ON_INIT=1"), SkipPermissions: true,
+		OnExit: func(_ int, intentional bool) { exits <- intentional },
+	})
+	if err == nil {
+		t.Fatal("Start succeeded although the process exited in the handshake")
+	}
+	select {
+	case intentional := <-exits:
+		t.Fatalf("OnExit called for a failed start (intentional=%v)", intentional)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestTruncateForLogKeepsWholeCharacters(t *testing.T) {
+	got := truncateForLog("你好世界", 4) // 4 bytes falls inside the second character
+	if got != "你..." {
+		t.Fatalf("truncateForLog = %q", got)
+	}
+	if !utf8.ValidString(truncateForLog(strings.Repeat("界", 200), 401)) {
+		t.Fatal("truncated text is not valid UTF-8")
 	}
 }

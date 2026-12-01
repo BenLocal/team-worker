@@ -18,7 +18,7 @@ func writeMockCodex(t *testing.T) string {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "mock-codex")
 	script := `#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 
 thread_id = "thr-test-001"
 turn_seq = 0
@@ -38,6 +38,8 @@ for raw in sys.stdin:
     params = msg.get("params") or {}
 
     if method == "initialize":
+        if os.environ.get("MOCK_EXIT_ON_INIT"):
+            sys.exit(3)
         emit({"id": mid, "result": {"userAgent": "mock-codex/1"}})
     elif method == "initialized":
         pass

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/benlocal/team-worker/internal/sysproc"
 	"github.com/benlocal/team-worker/internal/transcript"
@@ -222,6 +223,9 @@ func (m *Manager) Start(ctx context.Context, cfg StartConfig) (*Instance, error)
 		_ = inst.Stop()
 		return nil, err
 	}
+	// From here an exit is reported through OnExit; a failed start is
+	// reported by the error Start returns instead.
+	inst.started.Store(true)
 
 	// Register in the manager, replacing any stale instance for the same key.
 	m.mu.Lock()
@@ -373,6 +377,7 @@ type Instance struct {
 	onExit          func(exitCode int, intentional bool)
 
 	nextID      atomic.Int64
+	started     atomic.Bool
 	intentional atomic.Bool
 	exited      atomic.Bool
 	done        chan struct{}
@@ -700,7 +705,11 @@ func (i *Instance) Stop() error {
 	case <-i.done:
 		return nil
 	case <-time.After(3 * time.Second):
-		if i.cmd.Process != nil {
+		// Kill the whole group: the process was started in its own session,
+		// and its children may hold the output pipes open.
+		if i.pid > 1 {
+			_ = sysproc.KillGroup(i.pid)
+		} else if i.cmd.Process != nil {
 			_ = i.cmd.Process.Kill()
 		}
 		<-i.done
@@ -992,7 +1001,7 @@ func (i *Instance) waitLoop() {
 
 	close(i.done)
 
-	if i.onExit != nil {
+	if i.onExit != nil && i.started.Load() {
 		i.onExit(exitCode, intentional)
 	}
 }
@@ -1489,6 +1498,9 @@ func (i *Instance) setTurnCompleted(turnID, status string) {
 	}
 	if turnID == "" || i.activeTurnID == turnID {
 		i.activeTurnID = ""
+		// Items of an interrupted turn never complete; drop their buffers.
+		clear(i.itemText)
+		clear(i.itemMeta)
 	}
 	changed := i.activity != ActivityWaiting
 	i.activity = ActivityWaiting
@@ -1617,7 +1629,12 @@ func (i *Instance) appendOutput(text string) {
 	i.mu.Lock()
 	i.buf = append(i.buf, text...)
 	if len(i.buf) > maxBufferBytes {
-		i.buf = append([]byte(nil), i.buf[len(i.buf)-maxBufferBytes:]...)
+		cut := len(i.buf) - maxBufferBytes
+		// Start the kept tail on a whole character.
+		for cut < len(i.buf) && !utf8.RuneStart(i.buf[cut]) {
+			cut++
+		}
+		i.buf = append([]byte(nil), i.buf[cut:]...)
 	}
 	if i.logFile != nil {
 		_, _ = i.logFile.WriteString(text)
@@ -1645,6 +1662,10 @@ func (i *Instance) broadcast(ev Event) {
 func truncateForLog(s string, max int) string {
 	if len(s) <= max {
 		return s
+	}
+	// Cut on a character boundary so multi-byte text stays valid UTF-8.
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
 	}
 	return s[:max] + "..."
 }

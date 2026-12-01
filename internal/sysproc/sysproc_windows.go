@@ -37,3 +37,6 @@ func TerminateGroup(pid int) error {
 	}
 	return nil
 }
+
+// KillGroup kills the process; see TerminateGroup.
+func KillGroup(pid int) error { return TerminateGroup(pid) }
