@@ -129,6 +129,18 @@ func newHandler(c *client.Client, terminals http.Handler) http.Handler {
 		text, err := c.AgentScreen(r.Context(), r.PathValue("team"), r.PathValue("name"), history)
 		reply(w, map[string]string{"screen": text}, err)
 	})
+	// Persisted structured conversation history from transcripts.db (bounded).
+	mux.HandleFunc("GET /api/teams/{team}/agents/{name}/transcript", func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 60
+		}
+		if limit > 200 {
+			limit = 200
+		}
+		out, err := c.AgentTranscript(r.Context(), r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("thread_id"), limit)
+		reply(w, out, err)
+	})
 	return mux
 }
 

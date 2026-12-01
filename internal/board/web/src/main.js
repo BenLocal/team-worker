@@ -11,7 +11,7 @@ const SVG = "http://www.w3.org/2000/svg";
 const COLUMNS = [["pending", "Pending"], ["in_progress", "In progress"], ["blocked", "Blocked"], ["completed", "Closed"]];
 const PRIORITY = { urgent: 0, high: 1, medium: 2, low: 3 };
 const DONE_PAGE = 15, MSG_PAGE = 60, GAP_MS = 10 * 60 * 1000, LANE_H = 14;
-const VIEWS = [["board", "Board"], ["results", "Results"], ["messages", "Messages"], ["approvals", "Approvals"], ["terminals", "Terminals"]];
+const VIEWS = [["board", "Board"], ["results", "Results"], ["messages", "Messages"], ["approvals", "Approvals"], ["sessions", "Sessions"]];
 const RAIL_KEY = "team-worker.rail";
 const TERM_LAYOUT_KEY = "team-worker.terminals";
 
@@ -296,7 +296,7 @@ function memberRows(t, b) {
     // state as a dot, unread messages or the last activity at the end.
     return el("li", { class: "person-row" },
       el("button", { type: "button", class: "person", onclick: () => showTerminal(t.name, m.name),
-        title: [`${m.name}: ${leader ? "leader, " : ""}${label}`, workLabel(m), activityLabel(m), protocolLabel(m), m.agent ? "Show the terminal" : "", when].filter(Boolean).join("\n") },
+        title: [`${m.name}: ${leader ? "leader, " : ""}${label}`, workLabel(m), activityLabel(m), protocolLabel(m), m.agent ? "Open session" : "", when].filter(Boolean).join("\n") },
         el("span", { class: "dot " + cls, "aria-hidden": "true" }),
         el("span", { class: "pname" }, m.name),
         leader && m.name !== "leader" ? el("span", { class: "lead" }, "leader") : null,
@@ -308,7 +308,7 @@ function memberRows(t, b) {
           // button to restore focus to after the prompt dialog closes.
           const trigger = e.currentTarget;
           openMenu(trigger, "m:" + t.name + "/" + m.name, [
-            ["Show terminal", () => showTerminal(t.name, m.name)],
+            ["Open session", () => showTerminal(t.name, m.name)],
             ["Show prompt", () => openMemberPrompt(t.name, m.name, m.user, trigger)],
             ["Copy name", () => copyText(m.name)],
             ["Copy agent ID", () => copyText(m.agentId)],
@@ -356,7 +356,7 @@ function teamRow({ t, b, at }) {
           [pinned ? "Unpin" : "Pin to top", () => { pinned ? rail.pins.delete(t.name) : rail.pins.add(t.name); saveRail(); renderRail(); }],
           ["Open board", () => { selectTeam(t.name); setView("board"); }],
           ["Open messages", () => { selectTeam(t.name); setView("messages"); }],
-          ["Open terminals", () => { selectTeam(t.name); setView("terminals"); }],
+          ["Open sessions", () => { selectTeam(t.name); setView("sessions"); }],
           ...(current ? [[open ? "Fold members" : "Unfold members", fold]] : []),
           ["Copy team name", () => copyText(t.name)],
         ]) }, icon(ICONS.more))),
@@ -430,7 +430,7 @@ function buildMain() {
         el("aside", { class: "inspector", id: "inspector", "aria-live": "polite" })))),
     el("div", { class: "view", id: "view-approvals", role: "tabpanel", "aria-labelledby": "tab-approvals", hidden: state.view !== "approvals" },
       el("div", { class: "approvals", id: "approvals" })),
-    el("div", { class: "view", id: "view-terminals", role: "tabpanel", "aria-labelledby": "tab-terminals", hidden: state.view !== "terminals" },
+    el("div", { class: "view", id: "view-sessions", role: "tabpanel", "aria-labelledby": "tab-sessions", hidden: state.view !== "sessions" },
       el("div", { class: "term-bar", id: "term-bar" }),
       el("div", { class: "terms", id: "terms" })));
   bindOverview();
@@ -590,7 +590,7 @@ function renderApprovals() {
           el("pre", { class: "plan-text" }, p.plan),
           p.feedback ? el("p", { class: "feedback" }, `${p.status === "rejected" ? "Rejected" : "Approved"} by ${p.decidedBy || "the leader"}: ${p.feedback}`)
             : p.decidedBy ? el("p", { class: "feedback" }, `${p.status === "rejected" ? "Rejected" : "Approved"} by ${p.decidedBy} ${when(p.decidedAt)}`) : null,
-          p.status === "pending" ? el("p", { class: "hint" }, "Decide from the leader's terminal: ",
+          p.status === "pending" ? el("p", { class: "hint" }, "Decide from the leader's session: ",
             el("code", {}, `team-worker plan approve ${team} ${p.id} ${p.agent}`), " or ",
             el("code", {}, `team-worker plan reject ${team} ${p.id} ${p.agent} -f "<why>"`)) : null));
       card.addEventListener("toggle", () => card.open ? state.openPlans.add(p.id) : state.openPlans.delete(p.id));
@@ -1076,7 +1076,7 @@ function update() {
   const board = state.boards[state.team];
   if (!board || !$("board")) return;
   renderHead(board);
-  if (state.view === "terminals") { renderTerminals(board); return; }
+  if (state.view === "sessions") { renderTerminals(board); return; }
   renderApprovalsTab();
   if (state.view === "board") { renderHarness(); renderStats(board); renderTasks(board); return; }
   if (state.view === "approvals") { renderApprovals(); return; }
@@ -1183,7 +1183,7 @@ function setView(view) {
     $("tab-" + v)?.setAttribute("aria-selected", String(v === view));
   }
   // Hidden terminals would keep their WebSockets and tmux viewers open.
-  if (view !== "terminals") disposeTerminals();
+  if (view !== "sessions") disposeTerminals();
   state.keys = {};
   writeURL();
   update();
@@ -1225,7 +1225,7 @@ function renderTerminals(board) {
 function renderTermBar(board, current) {
   const single = state.termLayout === "single";
   if (!changed("term-bar", [single, current, board.members.map((m) => [m.name, agentState(m)[0], m.inboxCount])])) return;
-  const layout = el("div", { class: "views term-layout", role: "tablist", "aria-label": "Terminal layout" },
+  const layout = el("div", { class: "views term-layout", role: "tablist", "aria-label": "Session layout" },
     [["single", "Single"], ["grid", "All"]].map(([v, label]) => el("button", { type: "button", role: "tab",
       "aria-selected": String(state.termLayout === v), onclick: () => setTermLayout(v) }, label)));
   const lead = board.team.leadAgentId;
@@ -1238,9 +1238,7 @@ function renderTermBar(board, current) {
       m.agentId === lead && m.name !== "leader" ? el("span", { class: "lead" }, "leader") : null,
       m.inboxCount ? el("em", { title: `${m.inboxCount} unread messages` }, String(m.inboxCount)) : null);
     }))
-    : el("p", { class: "intro" }, "Click a terminal to select it: the mouse wheel then scrolls that terminal, otherwise it scrolls this list. "
-      + "Scroll up or choose History to read earlier output, and Back to live to return. Take control to type, paste or press Ctrl+C. "
-      + "Closing this page leaves the agents running."),
+    : el("p", { class: "intro" }, "Live Codex conversations with bounded history from transcripts.db. Tool calls collapse automatically; type below to message an agent or click Stop to interrupt."),
     layout);
 }
 function setTermLayout(layout) {
@@ -1263,7 +1261,7 @@ function disposeTerminals() {
 function showTerminal(team, name) {
   selectTeam(team);
   state.termAgent[team] = name;
-  setView("terminals");
+  setView("sessions");
   const board = state.boards[team];
   if (board) renderTerminals(board);
   const card = terms.get(name);
