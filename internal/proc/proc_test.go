@@ -49,3 +49,17 @@ func TestScreen(t *testing.T) {
 		t.Fatalf("expected last-line at end of screen, got %q", out)
 	}
 }
+
+func TestScreenNegativeHistory(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "agent.log")
+	if err := os.WriteFile(logPath, []byte(strings.Repeat("line\n", 80)+"last-line"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Screen(model.Agent{Backend: model.BackendAppServer, Target: logPath}, -100)
+	if err != nil {
+		t.Fatalf("Screen failed: %v", err)
+	}
+	if got := strings.Count(out, "\n") + 1; got != 50 || !strings.HasSuffix(out, "last-line") {
+		t.Fatalf("Screen(-100) returned %d lines, want the default 50 ending in last-line", got)
+	}
+}
