@@ -357,6 +357,9 @@ func configureMagpie(path string, env map[string]string, magpie func(...string) 
 	}
 	model := env["TEAM_WORKER_MODEL"]
 	if model == "" {
+		model, _ = stringOr(c.codex, "model", "")
+	}
+	if model == "" {
 		model, _ = stringOr(c.claude, "model", "")
 	}
 	if model == "" {
@@ -369,14 +372,17 @@ func configureMagpie(path string, env map[string]string, magpie func(...string) 
 	// container and restart it into the same failure. The agents keep the
 	// models Magpie already gives them.
 	if model != "" {
-		if err := magpie("claude", model); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: cannot set Claude's model to %s (%v); Claude keeps its current model\n", model, err)
-			if model, err = magpieClaudeModel(); err != nil {
-				return "", err
-			}
-		} else if effort, ok := c.claude["effort"].(string); ok {
-			if err := magpie("claude", "effort", effort); err != nil {
-				fmt.Fprintf(os.Stderr, "warning: cannot set Claude's effort to %s (%v)\n", effort, err)
+		_, claudeInstalled := exec.LookPath("claude")
+		if len(c.claude) > 0 || claudeInstalled == nil {
+			if err := magpie("claude", model); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: cannot set Claude's model to %s (%v); Claude keeps its current model\n", model, err)
+				if model, err = magpieClaudeModel(); err != nil {
+					return "", err
+				}
+			} else if effort, ok := c.claude["effort"].(string); ok {
+				if err := magpie("claude", "effort", effort); err != nil {
+					fmt.Fprintf(os.Stderr, "warning: cannot set Claude's effort to %s (%v)\n", effort, err)
+				}
 			}
 		}
 	}
@@ -391,7 +397,7 @@ func configureMagpie(path string, env map[string]string, magpie func(...string) 
 			return "", err
 		}
 	}
-	// Codex workers use codex.model, or else the leader's model like dsh.
+	// Codex uses codex.model, or else the configured default model.
 	codexModel, _ := stringOr(c.codex, "model", "")
 	if codexModel == "" {
 		codexModel = model

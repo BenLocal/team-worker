@@ -1,7 +1,7 @@
 # Complete server definitions; unlisted servers are preserved.
-# servers:
-#   - name: example
-#     transport: http
-#     url: https://mcp.example.com/mcp
-#     agents: [claude]
-servers: []
+# Built-in Magpie Memory MCP server is enabled for Codex by default.
+servers:
+  - name: magpie-memory
+    transport: http
+    url: http://127.0.0.1:3425/mcp/magpie/memory
+    agents: [codex]

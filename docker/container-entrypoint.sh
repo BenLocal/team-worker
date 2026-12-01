@@ -1,46 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
-mkdir -p "$HOME/.claude/skills" "$HOME/.codex/skills" "$TEAM_WORKER_DATA_DIR"
+mkdir -p "$HOME/.codex/skills" "$TEAM_WORKER_DATA_DIR"
 # Earlier images linked a team-worker skill here; agents now get the protocol in
-# their first prompt, so drop those links. Skills the user installed stay.
-for link in "$HOME/.claude/skills/team-worker" "$HOME/.codex/skills/team-worker"; do
-    if [[ $(readlink "$link" 2>/dev/null) == /opt/team-worker/skills/team-worker ]]; then rm -f "$link"; fi
-done
-# Seed dsh's TUI profile once; later plugin changes and Magpie patches stay in the volume.
-if [[ -d /opt/dsh/profiles/tui && ! -e $HOME/.dsh/profiles/tui ]]; then
-    mkdir -p "$HOME/.dsh/profiles"
-    seed=$(mktemp -d "$HOME/.dsh/profiles/.tui-seed.XXXXXX")
-    cp -R /opt/dsh/profiles/tui/. "$seed"
-    mv "$seed" "$HOME/.dsh/profiles/tui"
-fi
+# their first prompt, so drop that link. Skills the user installed stay.
+link="$HOME/.codex/skills/team-worker"
+if [[ $(readlink "$link" 2>/dev/null) == /opt/team-worker/skills/team-worker ]]; then rm -f "$link"; fi
 # Keep credentials and CLI state in the persistent home volume.
 if [[ ${1:-} != start ]]; then
     exec "$@"
 fi
 shift
-# dsh records which process has each session open by pid, in the home volume.
-# A new container hands out the same pids again, so a record left by the last
-# container can make dsh refuse to resume a session nobody has open ("mounted
-# by another TUI terminal"). Drop the records older than this container.
-if [[ -f $HOME/.dsh-tui/session-mounts.json ]]; then
-    python3 - "$HOME/.dsh-tui/session-mounts.json" <<'PY' || echo 'warning: could not prune dsh session mounts' >&2
-import json, os, sys
-path = sys.argv[1]
-with open("/proc/stat") as f:
-    boot = next(int(line.split()[1]) for line in f if line.startswith("btime "))
-with open("/proc/1/stat") as f:
-    started = boot + int(f.read().rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK")
-with open(path) as f:
-    ledger = json.load(f)
-owners = ledger.get("owners", [])
-kept = [o for o in owners if o.get("startedAt", 0) / 1000 >= started]
-if len(kept) != len(owners):
-    ledger["owners"] = kept
-    with open(path + ".tmp", "w") as f:
-        json.dump(ledger, f, indent=2)
-    os.replace(path + ".tmp", path)
-PY
-fi
 if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
     echo "Error: $PWD must be a Git repository; run git init on the host and make a commit." >&2
     exit 1
@@ -73,7 +42,6 @@ cleanup() {
     trap - EXIT
     if [[ -n $watchdog_pid ]]; then kill "$watchdog_pid" 2>/dev/null || true; fi
     kill "${pids[@]}" 2>/dev/null || true
-    tmux kill-server 2>/dev/null || true
     wait || true
 }
 trap cleanup EXIT
@@ -89,16 +57,6 @@ if [[ ${TEAM_WORKER_DIND:-0} != 1 ]]; then
     if [[ ${TEAM_WORKER_DESKTOP:-0} == 1 ]]; then
         (while true; do team-worker-desktop || true; sleep 3; done) &
     fi
-    # systemd mode runs openbao.service and openbao-agent.service instead.
-    if [[ ${TEAM_WORKER_OPENBAO:-0} == 1 ]]; then
-        mkdir -p -m 700 "$HOME/.openbao/data"
-        team-worker-ops openbao-raft
-        bao server -config=/etc/openbao/openbao.hcl &
-        pids+=($!)
-        # Waits for manual unseal, so it stays out of the services that stop the container.
-        team-worker-ops openbao \
-            "${TEAM_WORKER_OPENBAO_FILE:-/etc/team-worker/openbao.yaml}" &
-    fi
 fi
 ready=false
 for ((i=0; i<150; i++)); do
@@ -111,15 +69,10 @@ team-worker-ops plugins \
     "${TEAM_WORKER_PLUGIN_FILE:-/etc/team-worker/plugin.yaml}"
 # Privacy masking is on by default; a failure is reported and retried next start.
 team-worker-ops masking || echo 'Magpie privacy masking could not be turned on; retrying on the next start.' >&2
-# Skill sources may need Git credentials that OpenBao Agent renders; with
-# automatic unsealing nothing waits on a person, so wait for this start's
-# render. A failure is reported and the start goes on: stopping here would
-# restart the container in a loop and take every agent down with it.
-if [[ ${TEAM_WORKER_OPENBAO:-0} == 1 && ${TEAM_WORKER_OPENBAO_AUTO_UNSEAL:-0} == 1 ]]; then
-    team-worker-ops openbao --wait-rendered 180s \
-        "${TEAM_WORKER_OPENBAO_FILE:-/etc/team-worker/openbao.yaml}" ||
-        echo 'warning: OpenBao has not rendered the secret files for this start; continuing with the files there are (journalctl -u openbao-agent).' >&2
-fi
+# Apply Magpie Library environment variables and optional 0600 secret files
+# before skills sync so private Git credentials are already in place.
+team-worker-ops env \
+    "${TEAM_WORKER_ENV_CONFIG_FILE:-/etc/team-worker/env.yaml}"
 team-worker-ops skills \
     "${TEAM_WORKER_SKILLS_FILE:-/etc/team-worker/skills.yaml}"
 team-worker-ops mcp \
@@ -135,7 +88,7 @@ team-worker-ops prompt \
 # the agents the last shutdown left running, in every team, as it starts.
 # Supervised agents wait for the provider marker, the daemon's included.
 export TEAM_WORKER_START_BLOCKED_FILE=/tmp/team-worker-provider-pending
-if [[ ${TEAM_WORKER_OPENBAO:-0} != 1 ]]; then export TEAM_WORKER_BOARD_LINKS="Magpie=/magpie/"; fi
+export TEAM_WORKER_BOARD_LINKS="${TEAM_WORKER_BOARD_LINKS:-Magpie=/magpie/}"
 if ! env -u TEAM_WORKER_NO_AUTOSTART team-worker team discover >/dev/null; then
     echo 'team-workerd failed to start; see team-workerd.out in the data directory.' >&2
     exit 1
@@ -153,14 +106,11 @@ team-worker agent restore || echo 'warning: restoring the agents failed; see tea
     done
 ) &
 watchdog_pid=$!
-# Signing in to Magpie and OpenBao with the board session is opt-in; Nginx
-# includes the pieces for the ones that are on.
+# Signing in to Magpie with the board session is opt-in; Nginx includes the
+# snippet when enabled.
 rm -rf /tmp/team-worker-nginx && mkdir -p /tmp/team-worker-nginx
 if [[ ${TEAM_WORKER_MAGPIE_SESSION_LOGIN:-0} == 1 ]]; then
     cp /etc/nginx/nginx-magpie-session.conf /tmp/team-worker-nginx/magpie-session.conf
-fi
-if [[ ${TEAM_WORKER_OPENBAO_SESSION_LOGIN:-0} == 1 ]]; then
-    cp /etc/nginx/nginx-openbao-session.conf /tmp/team-worker-nginx/openbao-session.conf
 fi
 nginx -c /etc/nginx/team-worker.conf -g 'daemon off;' &
 pids+=($!)

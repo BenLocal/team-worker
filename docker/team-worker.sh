@@ -9,8 +9,7 @@ usage() {
   ./team-worker.sh build                     构建镜像
   ./team-worker.sh bins                      编译 team-worker、team-workerd、team-worker-ops 到二进制目录
   ./team-worker.sh start [项目目录]          启动容器；上次在运行的 Agent 由 team-workerd 自动续接
-  ./team-worker.sh attach                    连接容器里 Agent 所在的 tmux
-  ./team-worker.sh shell                     进入容器 Bash（可运行 claude 登录、team-worker 命令）
+  ./team-worker.sh shell                     进入容器 Bash（可运行 codex 登录、team-worker 命令）
   ./team-worker.sh web                       显示两个 Web 界面地址
   ./team-worker.sh magpie [参数...]           运行 Magpie CLI（无参数进入 TUI）
   ./team-worker.sh restart                   重启容器（替换二进制后用它生效）
@@ -18,9 +17,9 @@ usage() {
 可选环境变量：TEAM_WORKER_IMAGE、TEAM_WORKER_CONTAINER、TEAM_WORKER_ENV_FILE
 Web 端口：TEAM_WORKER_WEB_PORT（默认 8080）；TEAM_WORKER_WEB_BIND（默认 127.0.0.1）
 访问地址：TEAM_WORKER_WEB_URL（例如 http://192.0.2.10:8080，无末尾斜线）
-模型路由：TEAM_WORKER_MODEL（例如 group/coding；留空沿用 Claude 配置）
+模型路由：TEAM_WORKER_MODEL（例如 group/coding；留空沿用 Codex 配置）
 二进制：TEAM_WORKER_BIN_DIR（默认仓库的 bin/docker；目录里有 team-worker 时只读挂载并优先使用）
-配置目录：TEAM_WORKER_CONFIG_DIR（默认 docker/magpie-config；可另含 openbao.yaml、openbao.token、gitconfig）
+配置目录：TEAM_WORKER_CONFIG_DIR（默认 docker/magpie-config；可另含 env.yaml、gitconfig）
 启动配置：TEAM_WORKER_PROVIDERS_FILE（宿主机 providers.yaml 路径）
 技能来源：TEAM_WORKER_SKILLS_FILE（宿主机 skills.yaml 路径）
 Instructions 配置：TEAM_WORKER_PROMPT_FILE（宿主机 prompt.yaml 路径）
@@ -29,7 +28,7 @@ MCP 配置：TEAM_WORKER_MCP_FILE；插件列表：TEAM_WORKER_PLUGIN_FILE（宿
 代理：通过 TEAM_WORKER_ENV_FILE 传入 MIRROR_HTTP_PROXY 或 HTTP_PROXY、HTTPS_PROXY、NO_PROXY
 构建代理：build 时设置 HTTP_PROXY、HTTPS_PROXY（指向 127.0.0.1 时自动用 --network host）
 镜像源：GOPROXY（宿主机编译）、DEBIAN_MIRROR、NPM_REGISTRY、PIP_INDEX_URL、BUN_DOWNLOAD_BASE、PLAYWRIGHT_DOWNLOAD_HOST
-构建版本（默认值见 Dockerfile）：CLAUDE_VERSION、CODEX_VERSION、PI_VERSION、BUN_VERSION、PNPM_VERSION、MAGPIE_VERSION、DSH_VERSION、DSH_TUI_VERSION、PLAYWRIGHT_VERSION、OPENBAO_VERSION、DOCKER_VERSION、AGENT_DESKTOP_VERSION
+构建版本（默认值见 Dockerfile）：CODEX_VERSION、BUN_VERSION、MAGPIE_VERSION、PLAYWRIGHT_VERSION、DOCKER_VERSION、AGENT_DESKTOP_VERSION
 HELP
 }
 command -v docker >/dev/null || { echo '请先安装 Docker。' >&2; exit 1; }
@@ -65,8 +64,8 @@ case "$action" in
         # Versions and mirrors default in the Dockerfile; only variables set
         # here override them, so a version is kept in one place.
         for var in DEBIAN_MIRROR NPM_REGISTRY PIP_INDEX_URL BUN_DOWNLOAD_BASE PLAYWRIGHT_DOWNLOAD_HOST \
-            CLAUDE_VERSION CODEX_VERSION PI_VERSION BUN_VERSION PNPM_VERSION PLAYWRIGHT_VERSION \
-            OPENBAO_VERSION DOCKER_VERSION DSH_VERSION DSH_TUI_VERSION MAGPIE_VERSION AGENT_DESKTOP_VERSION; do
+            CODEX_VERSION BUN_VERSION PLAYWRIGHT_VERSION \
+            DOCKER_VERSION MAGPIE_VERSION AGENT_DESKTOP_VERSION; do
             if [[ -n ${!var:-} ]]; then build_options+=(--build-arg "$var=${!var}"); fi
         done
         docker build -f "$ROOT/Dockerfile" ${build_options[@]+"${build_options[@]}"} \
@@ -107,9 +106,8 @@ case "$action" in
             [[ -f $config_file ]] || { echo "$config.yaml 文件不存在。" >&2; exit 1; }
             options+=(--mount "type=bind,source=$config_file,target=/etc/team-worker/$config.yaml,readonly")
         done
-        # Optional files: OpenBao secrets and import token, and the Git config
-        # whose credential helper reads files OpenBao Agent renders.
-        for optional in openbao.yaml:/etc/team-worker/openbao.yaml openbao.token:/etc/team-worker/openbao.token \
+        # Optional files: Magpie Library env/secret files and Git config.
+        for optional in env.yaml:/etc/team-worker/env.yaml \
             gitconfig:/etc/gitconfig; do
             if [[ -f $CONFIG_DIR/${optional%%:*} ]]; then
                 options+=(--mount "type=bind,source=$(realpath -- "$CONFIG_DIR/${optional%%:*}"),target=${optional#*:},readonly")
@@ -125,8 +123,7 @@ case "$action" in
         fi
         for var in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL TEAM_WORKER_MODEL TEAM_WORKER_WEB_URL \
             TEAM_WORKER_API_KEY TEAM_WORKER_HTTP_ADDR \
-            TEAM_WORKER_OPENBAO TEAM_WORKER_OPENBAO_AUTO_UNSEAL TEAM_WORKER_MAGPIE_SESSION_LOGIN \
-            TEAM_WORKER_OPENBAO_SESSION_LOGIN TEAM_WORKER_DESKTOP \
+            TEAM_WORKER_MAGPIE_SESSION_LOGIN TEAM_WORKER_DESKTOP \
             MIRROR_HTTP_PROXY HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy ALL_PROXY all_proxy; do
             if [[ -n ${!var:-} ]]; then options+=(-e "$var"); fi
         done
@@ -151,11 +148,8 @@ case "$action" in
         echo "已启动 ${NAME}；./team-worker.sh web 查看地址，./team-worker.sh shell 里用 team-worker team spawn-team 创建团队。"
         ;;
     attach)
-        if ! docker exec --user node "$NAME" tmux has-session 2>/dev/null; then
-            echo "容器 $NAME 里还没有运行中的 Agent。" >&2
-            exit 1
-        fi
-        exec docker exec --user node -it "$NAME" tmux attach-session
+        echo "已不再使用 tmux；请打开 Web 看板（./team-worker.sh web）或运行 team-worker agent screen 查看实时输出。" >&2
+        exit 1
         ;;
     shell) exec docker exec --user node -it "$NAME" bash ;;
     web)
@@ -166,7 +160,6 @@ base = os.environ.get("TEAM_WORKER_WEB_URL") or "http://localhost:" + os.environ
 key = json.loads(subprocess.check_output(["team-worker", "--json", "key", "show"], env=dict(os.environ, TEAM_WORKER_SERVER_URL="")))["key"]
 print("team-worker: " + base + "/team-worker/?k=" + quote(key, safe=""))
 print("Magpie:      " + base + "/magpie/")
-print("OpenBao:     " + base + "/openbao")
 '
         ;;
     magpie)

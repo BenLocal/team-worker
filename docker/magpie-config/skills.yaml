@@ -6,4 +6,4 @@
 # agent can operate the container's virtual desktop.
 sources:
   - source: /opt/agent-desktop/skills
-    agents: [claude, codex, dsh, pi]
+    agents: [codex]
