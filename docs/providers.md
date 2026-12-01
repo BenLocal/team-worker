@@ -12,7 +12,7 @@
 | Compose | 把配置目录只读挂载到 `/etc/team-worker`，容器内读 `/etc/team-worker/providers.yaml` |
 | 容器内 | `TEAM_WORKER_PROVIDERS_FILE`，默认 `/etc/team-worker/providers.yaml` |
 
-文件里通常有 API Key，放在部署主机的配置目录里，不要提交到仓库；需要从环境变量或 OpenBao 渲染的文件取 Key 时用 `key_env`（见下文）。
+文件里通常有 API Key，放在部署主机的配置目录里，不要提交到仓库；需要从环境变量取 Key 时用 `key_env`（见下文）。
 
 ## 一个完整的例子
 
@@ -160,6 +160,6 @@ providers:
 
 ## 注意事项
 
-- 文件里的 Key 是明文。整个配置目录只给部署主机上需要的人读，不要贴到聊天、任务或代码里；能用环境变量或 OpenBao 时优先用 `key_env`。
+- 文件里的 Key 是明文。整个配置目录只给部署主机上需要的人读，不要贴到聊天、任务或代码里；能用环境变量时优先用 `key_env`。
 - 在 Magpie 面板里改的、文件里也写了的字段，下次启动会被文件覆盖；只想在面板里改的设置，就不要写进文件。
 - 在 Magpie 面板停用某个供应商之前，先把 `claude.model` / `codex.model` / 分组里引用它的模型改掉，否则每次启动都会打 warning。

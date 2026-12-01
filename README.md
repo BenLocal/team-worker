@@ -21,8 +21,8 @@ make install   # 安装到 GOBIN，未设置时为 GOPATH/bin
 `./docker/team-worker.sh build` 构建一个开箱即用的镜像，基于 `node:26-bookworm-slim`（Debian 12），team-worker 的三个二进制在宿主机编译后拷进去。镜像里还装了：
 
 - Agent CLI：Codex（`codex app-server`）
-- 模型与密钥：Magpie（模型网关和管理界面，插件运行时 Bun）、OpenBao（密钥服务）
-- 容器与进程：Docker（DinD）、systemd、dbus、Nginx（一个端口转发看板、Magpie、OpenBao）
+- 模型与密钥：Magpie（模型网关和管理界面，插件运行时 Bun；`env.yaml` 管理成员的环境变量和凭据文件）
+- 容器与进程：Docker（DinD）、systemd、dbus、Nginx（一个端口转发看板和 Magpie）
 - 浏览器与桌面：Playwright + Chromium；Xvfb、AT-SPI、Openbox 组成的虚拟桌面，加上 agent-desktop
 - 文档与媒体：LibreOffice（Writer、Calc、Impress）、ffmpeg、Noto CJK 与 DejaVu 字体
 - 命令行工具：git、python3、ripgrep、fd、jq、make、sqlite3、curl、rsync、ssh 等
@@ -154,6 +154,6 @@ Web 看板使用与 CLI HTTP 调用相同的 Key，本机用 `team-worker key sh
 ## 参考
 
 - [docs/reference.md](docs/reference.md)：环境变量、数据目录、HTTP 远程调用、日志参数和全部 API。
-- [docker/README.md](docker/README.md)：打包 Magpie、OpenBao 和 Nginx 的 Docker 部署，以及镜像里的第三方组件清单。
+- [docker/README.md](docker/README.md)：打包 Magpie 和 Nginx 的 Docker 部署，以及镜像里的第三方组件清单。
 
 后续需求见 [TODO.md](TODO.md)。

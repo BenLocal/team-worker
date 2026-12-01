@@ -55,7 +55,7 @@ func Protect(next http.Handler, key, basePath string) (http.Handler, error) {
 		return "", time.Time{}, false
 	}
 	// writeSession sets the cookie on Path / so the proxy's auth_request for
-	// Magpie and the OpenBao sign-in, outside basePath, see the session too.
+	// Magpie, outside basePath, sees the session too.
 	writeSession := func(w http.ResponseWriter, r *http.Request, value string, expires time.Time) {
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", Expires: expires, MaxAge: int(time.Until(expires).Seconds())})
 	}

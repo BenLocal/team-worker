@@ -58,7 +58,6 @@ func newHandler(c *client.Client, terminals http.Handler) http.Handler {
 	chatRoutes(mux, c)
 	vikunjaRoutes(mux, c)
 	mux.HandleFunc("GET /api/service-auth/magpie", magpieAuth)
-	mux.HandleFunc("GET /api/openbao/login", openbaoLogin)
 	if terminals != nil {
 		mux.Handle("POST /api/terminal/ticket", terminals)
 		mux.Handle("GET /api/terminal/ws", terminals)

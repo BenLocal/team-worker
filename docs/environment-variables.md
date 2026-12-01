@@ -28,7 +28,7 @@
 |---|---|---|
 | `TEAM_WORKER_HTTP_ADDR` | HTTP 监听地址（`--listen`）；启用时必须有 Key | 不设，不监听 TCP；镜像为 `127.0.0.1:8082`，内置 Nginx 依赖它 |
 | `TEAM_WORKER_BOARD` | 设为 `1` 时在 HTTP 端口上同时提供 Web 看板（`--board`） | 不设；镜像为 `1` |
-| `TEAM_WORKER_BOARD_LINKS` | 看板标题栏的外部链接，`NAME=URL`，逗号分隔（`--board-link`，可重复） | 不设；镜像为 `Magpie=/magpie/,OpenBao=/openbao`，关闭 OpenBao 时入口脚本只保留 Magpie |
+| `TEAM_WORKER_BOARD_LINKS` | 看板标题栏的外部链接，`NAME=URL`，逗号分隔（`--board-link`，可重复） | 不设；镜像为 `Magpie=/magpie/` |
 | `TEAM_WORKER_WEB_BASE_PATH` | 看板在反向代理下的公开路径前缀，不带末尾斜线 | 空；镜像为 `/team-worker` |
 | `TEAM_WORKER_LOG_LEVEL` | 日志级别：`debug`、`info`、`warn`、`error`（`--log-level`） | `info` |
 | `TEAM_WORKER_LOG_FORMAT` | 日志格式：`text` 或 `json`（`--log-format`） | `text` |
@@ -37,7 +37,6 @@
 | `TEAM_WORKER_LOG_MAX_FILES` | 保留几个轮转后的日志文件（`--log-max-files`） | `5` |
 | `TEAM_WORKER_AUTO_REVIEW_COMMAND` | 请示 AI 自动审核运行的命令，按空格切分、不经过 shell；提示词从 stdin 传入，团队设了模型时追加 `--model <模型名>`，单次最长 5 分钟（见 [collaboration.md](collaboration.md#ai-自动审核)） | `claude -p --tools "" --no-session-persistence`（不给工具、不保存会话） |
 | `TEAM_WORKER_MAGPIE_SESSION_LOGIN` | 设为 `1` 时开启 `GET /api/service-auth/magpie`：登录看板后进入 Magpie 不用再输 Web Key；未开启时该接口返回 404 | 不启用 |
-| `TEAM_WORKER_OPENBAO_SESSION_LOGIN` | 设为 `1` 时开启 `GET /api/openbao/login`：用保存的 root 令牌签发 12 小时子令牌，自动登录 OpenBao 界面；未开启时该接口返回 404 | 不启用 |
 
 ## Agent 身份（spawn 注入）
 
@@ -101,13 +100,10 @@ team-worker 读取 Agent CLI 的会话和用量文件时，按这些变量找目
 |---|---|---|
 | `TEAM_WORKER_DIND` | 设为 `1` 时以 systemd 模式运行并启用 Docker in Docker，需要 `--privileged` | 不启用 |
 | `TEAM_WORKER_MASKING` | home 卷首次启动时打开 Magpie 的 Privacy masking；设为 `0` 跳过这一步 | 打开 |
-| `TEAM_WORKER_OPENBAO` | 设为 `1` 时启动 OpenBao 服务端和 OpenBao Agent；`0` 时都不启动，看板也不显示 OpenBao 链接 | `1`（镜像设定） |
-| `TEAM_WORKER_OPENBAO_AUTO_UNSEAL` | 设为 `1` 时首次启动自动初始化、之后每次自动解封，解封密钥和 root 令牌存在 `~/.openbao/init.json`；`0` 时由人工初始化和解封 | `1`（镜像设定） |
 | `TEAM_WORKER_DESKTOP` | 设为 `1` 时启动虚拟桌面（Xvfb、D-Bus 会话和 AT-SPI、Openbox），成员用 agent-desktop 操作其中的图形程序；`0` 时不启动 | `1`（镜像设定） |
 | `TEAM_WORKER_MAGPIE_SESSION_LOGIN` | 设为 `1` 时登录看板即可进入 Magpie；没有看板会话时跳到看板登录页 | 不启用 |
-| `TEAM_WORKER_OPENBAO_SESSION_LOGIN` | 设为 `1` 时从看板点 OpenBao 自动登录 OpenBao 界面；需要自动初始化留下的 root 令牌，人工模式仍手动登录 | 不启用 |
 
-两个会话登录开关由入口脚本在启动 Nginx 前处理（把 `/etc/nginx/nginx-*-session.conf` 放进 `/tmp/team-worker-nginx/`），daemon 也会检查同名变量；改开关后要重启容器。详见 [docker/README.md](../docker/README.md) 的《一个端口访问多个面板》。
+会话登录开关由入口脚本在启动 Nginx 前处理（把 `/etc/nginx/nginx-magpie-session.conf` 放进 `/tmp/team-worker-nginx/`），daemon 也会检查同名变量；改开关后要重启容器。详见 [docker/README.md](../docker/README.md) 的《一个端口访问多个面板》。
 
 ### 配置文件路径
 
@@ -120,8 +116,7 @@ team-worker 读取 Agent CLI 的会话和用量文件时，按这些变量找目
 | `TEAM_WORKER_MCP_FILE` | MCP 服务器 | `/etc/team-worker/mcp.yaml` |
 | `TEAM_WORKER_PROMPT_FILE` | 团队提示词 | `/etc/team-worker/prompt.yaml` |
 | `TEAM_WORKER_PLUGIN_FILE` | Magpie 插件 | `/etc/team-worker/plugin.yaml` |
-| `TEAM_WORKER_OPENBAO_FILE` | 要导入 OpenBao 的 KV 密钥和要渲染的文件 | `/etc/team-worker/openbao.yaml` |
-| `TEAM_WORKER_OPENBAO_TOKEN_FILE` | 导入 OpenBao 用的令牌；自动解封且没有这个文件时改用 `init.json` 里的 root 令牌 | `/etc/team-worker/openbao.token` |
+| `TEAM_WORKER_ENV_CONFIG_FILE` | 经 Magpie Library 注入成员的环境变量和 0600 凭据文件 | `/etc/team-worker/env.yaml` |
 
 ### Web 地址与代理
 
@@ -165,10 +160,10 @@ Dockerfile 用 ENV 设好、一般不需要改的变量：
 | `TEAM_WORKER_WEB_BIND` | 发布端口绑定的宿主机地址 | `127.0.0.1` |
 | `TEAM_WORKER_WEB_PORT` | 发布到宿主机的端口 | `8080` |
 | `TEAM_WORKER_BIN_DIR` | 二进制目录：`build` 的产物位置；`start` 时目录里有 `team-worker` 就只读挂载并优先使用 | 仓库的 `bin/docker` |
-| `TEAM_WORKER_CONFIG_DIR` | 配置目录，从中挂载 `providers.yaml`、`skills.yaml`、`prompt.yaml`、`mcp.yaml`、`plugin.yaml`，以及可选的 `openbao.yaml`、`openbao.token`、`gitconfig` | `docker/magpie-config` |
+| `TEAM_WORKER_CONFIG_DIR` | 配置目录，从中挂载 `providers.yaml`、`skills.yaml`、`prompt.yaml`、`mcp.yaml`、`plugin.yaml`，以及可选的 `env.yaml`、`gitconfig` | `docker/magpie-config` |
 | `TEAM_WORKER_PROVIDERS_FILE`、`TEAM_WORKER_SKILLS_FILE`、`TEAM_WORKER_PROMPT_FILE` 等 | 宿主机上的单个配置文件，优先于配置目录里的同名文件 | 配置目录里的文件 |
 
-`start` 会把宿主机上已设置的以下变量原样传进容器：`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、`TEAM_WORKER_MODEL`、`TEAM_WORKER_WEB_URL`、`TEAM_WORKER_API_KEY`、`TEAM_WORKER_HTTP_ADDR`、`TEAM_WORKER_OPENBAO`、`TEAM_WORKER_OPENBAO_AUTO_UNSEAL`、`TEAM_WORKER_MAGPIE_SESSION_LOGIN`、`TEAM_WORKER_OPENBAO_SESSION_LOGIN`、`TEAM_WORKER_DESKTOP` 和各代理变量。`TEAM_WORKER_DIND=1` 时以 privileged、systemd 模式启动。Magpie 接管模型路由时，入口脚本会清掉 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL`。
+`start` 会把宿主机上已设置的以下变量原样传进容器：`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、`TEAM_WORKER_MODEL`、`TEAM_WORKER_WEB_URL`、`TEAM_WORKER_API_KEY`、`TEAM_WORKER_HTTP_ADDR`、`TEAM_WORKER_MAGPIE_SESSION_LOGIN`、`TEAM_WORKER_DESKTOP` 和各代理变量。`TEAM_WORKER_DIND=1` 时以 privileged、systemd 模式启动。Magpie 接管模型路由时，入口脚本会清掉 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL`。
 
 ## 镜像构建参数
 
@@ -179,7 +174,6 @@ Dockerfile 用 ENV 设好、一般不需要改的变量：
 | `CLAUDE_VERSION`、`CODEX_VERSION`、`PI_VERSION` | Agent CLI 的 npm 版本 |
 | `DSH_VERSION`、`DSH_TUI_VERSION` | dsh 与 dsh-tui 的 npm 版本 |
 | `MAGPIE_VERSION` | Magpie 镜像 tag |
-| `OPENBAO_VERSION` | OpenBao 版本 |
 | `BUN_VERSION`、`PNPM_VERSION`、`PLAYWRIGHT_VERSION`、`DOCKER_VERSION`、`AGENT_DESKTOP_VERSION` | 其他工具版本 |
 | `DEBIAN_MIRROR`、`NPM_REGISTRY`、`PIP_INDEX_URL`、`BUN_DOWNLOAD_BASE`、`PLAYWRIGHT_DOWNLOAD_HOST` | 下载源，国内网络可换成镜像源 |
 | `GOPROXY` | 宿主机编译二进制时的 Go 模块代理 |

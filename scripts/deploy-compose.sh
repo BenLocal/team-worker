@@ -71,7 +71,7 @@ rm -rf "$ROOT/bin/docker/systemd" && cp -r "$ROOT/docker/systemd" "$ROOT/bin/doc
 rm -rf "$ROOT/bin/docker/nginx" && mkdir "$ROOT/bin/docker/nginx"
 cp "$ROOT/docker/nginx.conf" "$ROOT/bin/docker/nginx/team-worker.conf"
 cp "$ROOT/docker/nginx-proxy.conf" "$ROOT/bin/docker/nginx/team-worker-proxy.conf"
-cp "$ROOT/docker/nginx-magpie-session.conf" "$ROOT/docker/nginx-openbao-session.conf" "$ROOT/bin/docker/nginx/"
+cp "$ROOT/docker/nginx-magpie-session.conf" "$ROOT/bin/docker/nginx/"
 ah --timeout 240s cp -r "$ROOT/bin/docker" "$host:$build"
 local_sums=$(cd "$ROOT/bin/docker" && sha256sum team-worker team-workerd team-worker-ops)
 remote_sums=$(ah --timeout 60s connect "$host" "cd '$build' && sha256sum team-worker team-workerd team-worker-ops")

@@ -14,7 +14,7 @@ import (
 
 // envCmd applies env.yaml: it upserts environment variables into Magpie
 // Library (which writes them into each agent's config, e.g. Codex config.toml)
-// and writes any optional 0600 secret files without needing OpenBao.
+// and writes any optional 0600 secret files.
 func envCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "env FILE",

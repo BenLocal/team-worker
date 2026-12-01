@@ -1,6 +1,6 @@
 // Command team-worker-ops prepares and supervises the services inside the
 // team-worker Docker image: Magpie configuration, skills, MCP servers,
-// plugins, instructions, OpenBao secrets, Docker proxies and the systemd
+// plugins, instructions, environment variables, Docker proxies and the systemd
 // hand-off.
 package main
 
@@ -22,7 +22,7 @@ func main() {
 	}
 	root.AddCommand(
 		proxyCmd(), magpieCmd(), pluginsCmd(), skillsCmd(), mcpCmd(), promptCmd(),
-		envCmd(), openbaoCmd(), openbaoRaftCmd(), systemdCmd(), maskingCmd(),
+		envCmd(), systemdCmd(), maskingCmd(),
 	)
 	if err := root.Execute(); err != nil {
 		var exit exitError

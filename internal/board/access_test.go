@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,7 +47,7 @@ func TestBoardAccessProtectsAllRoutesAndSupportsLogin(t *testing.T) {
 		t.Fatalf("login redirect: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	cookie := w.Result().Cookies()[0]
-	// Path / lets the proxy's checks for Magpie and OpenBao see the session.
+	// Path / lets the proxy's check for Magpie see the session.
 	if !cookie.HttpOnly || cookie.Path != "/" || cookie.SameSite != http.SameSiteStrictMode || strings.Contains(cookie.Value, "test-only-key") {
 		t.Fatal("unsafe session cookie")
 	}
@@ -103,36 +102,25 @@ func TestBoardAccessProtectsAllRoutesAndSupportsLogin(t *testing.T) {
 	}
 }
 
-func TestServiceKeysAreAuthenticatedAndNeverExposeUnsealKeys(t *testing.T) {
+func TestServiceKeysAreAuthenticated(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	for _, entry := range []struct{ path, contents string }{
-		{".config/magpie/web.key", "test-magpie-key"},
-		{".openbao/init.json", `{"root_token":"test-root-token","keys_base64":["never-expose-unseal-key"]}`},
-	} {
-		file := filepath.Join(home, entry.path)
-		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(file, []byte(entry.contents), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeHomeFile(t, home, ".config/magpie/web.key", "test-magpie-key")
 	h, err := Protect(http.HandlerFunc(serviceKeys), "test-only-key", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/service-keys", nil))
-	if w.Code != 401 || strings.Contains(w.Body.String(), "test-root-token") {
+	if w.Code != 401 || strings.Contains(w.Body.String(), "test-magpie-key") {
 		t.Fatal("keys exposed without authentication")
 	}
 	r := httptest.NewRequest("GET", "/api/service-keys", nil)
 	r.Header.Set("Authorization", "Bearer test-only-key")
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), "test-root-token") || !strings.Contains(w.Body.String(), "test-magpie-key") || strings.Contains(w.Body.String(), "never-expose") {
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), "test-magpie-key") {
 		t.Fatal("unexpected service key response")
 	}
 }

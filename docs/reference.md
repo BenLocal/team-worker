@@ -110,7 +110,7 @@ python3 scripts/verify-http.py --bin-dir bin
 
 Web 看板由 team-workerd 直接提供：`--board`（环境变量 `TEAM_WORKER_BOARD=1`）让它在 `--listen` 的同一个端口上提供看板，`/v1/` 仍是 API，其他路径是看板，看板的数据在进程内读取。不开 `--board` 时 daemon 不提供网页。`team-worker board serve` 仍然保留，用于在另一台机器上连远程 daemon（设置 `TEAM_WORKER_SERVER_URL`，或用 `--remote <名字>`）查看：它是纯客户端，没有实时终端，各成员的画面由 daemon 读出后定时刷新显示。实时终端（接 tmux 窗口）只在 `team-workerd --board` 提供的看板上有。
 
-Web 看板访问需使用与 CLI HTTP 调用相同的 Key，`board serve` 默认只监听 127.0.0.1；连远程 daemon 时，登录用的就是配置里这个远程的 API Key。默认 Key 自动生成并保存在 SQLite 中，重启复用；可在本机通过 `team-worker key show` 查看。页面登录后，`Service keys` 可查看 Magpie Web Key 和 OpenBao 登录 Token，默认遮挡并支持显示、复制。 `team-workerd --board-link NAME=URL` 或 `board serve --link NAME=URL`（可重复）在页面顶部显示到其他服务的链接按钮，例如 `--board-link Docs=https://example.com`；daemon 也可以用环境变量 `TEAM_WORKER_BOARD_LINKS`（逗号分隔）。反向代理把看板放在子路径下时，用 `TEAM_WORKER_WEB_BASE_PATH` 指定前缀，例如 `/team-worker`。
+Web 看板访问需使用与 CLI HTTP 调用相同的 Key，`board serve` 默认只监听 127.0.0.1；连远程 daemon 时，登录用的就是配置里这个远程的 API Key。默认 Key 自动生成并保存在 SQLite 中，重启复用；可在本机通过 `team-worker key show` 查看。页面登录后，`Service keys` 可查看 Magpie Web Key，默认遮挡并支持显示、复制。 `team-workerd --board-link NAME=URL` 或 `board serve --link NAME=URL`（可重复）在页面顶部显示到其他服务的链接按钮，例如 `--board-link Docs=https://example.com`；daemon 也可以用环境变量 `TEAM_WORKER_BOARD_LINKS`（逗号分隔）。反向代理把看板放在子路径下时，用 `TEAM_WORKER_WEB_BASE_PATH` 指定前缀，例如 `/team-worker`。
 
 `Approvals` 视图分三个子页：`Requests`（请示，默认）、`Plans`（计划审批）和 `Join requests`（加入申请），视图标签上的数字是三者待处理的总数。`Requests` 页顶部是 AI 自动审核开关、模型输入框、每日时间窗口（`From`、`To` 和时区，时区留空按 daemon 本地时区，填好后点 `Save window` 保存）和 `Also review human-only requests` 勾选框（勾上后 AI 也审 `--human` 的请示，但只能批准或上报），旁边显示此刻是否在审核（`Active now`，或窗口外的 `Outside the window (next starts HH:MM)`）；每条请示可以点选项按钮批准（可附说明）、`Reject`（必须写原因）或 `Reply`（文字答复），AI 做出的决定显示理由，并可用 `Override` 覆盖。这些写操作走 `POST /api/teams/{team}/requests/{id}/decide`（`action`、`choice`、`reply`）和 `PUT /api/teams/{team}/auto-review`（`enabled`、`model`、`from`、`to`、`timeZone`、`includeHuman`，每次提交完整设置），以 `operator` 的身份提交；和其余 `/api` 一样需要登录会话或 Key，跨站请求会被拒绝，请求体必须是 `application/json`。
 
@@ -286,9 +286,8 @@ Web 看板（`team-workerd --board` 或 `board serve`）的提示词读取接口
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/service-keys` | 登录后按需读取 Magpie Web Key 和 OpenBao 登录 Token，响应禁止缓存 |
+| `GET /api/service-keys` | 登录后按需读取 Magpie Web Key，响应禁止缓存 |
 | `GET /api/service-auth/magpie` | `TEAM_WORKER_MAGPIE_SESSION_LOGIN=1` 时给 Nginx `auth_request` 用：会话有效时返回 204，`X-Magpie-Key` 头带 Magpie Web Key；未开启返回 404 |
-| `GET /api/openbao/login` | `TEAM_WORKER_OPENBAO_SESSION_LOGIN=1` 时用保存的 root 令牌签发 12 小时子令牌，包装 60 秒后跳到 OpenBao 界面自动登录；没有 `init.json` 时跳到 `/ui/`；未开启返回 404 |
 | `GET /api/teams/{team}/prompt` | 查看团队公共提示词 |
 | `GET /api/teams/{team}/members/{name}/prompt?user=...` | 查看成员专属提示词，`user` 默认空 |
 
