@@ -59,7 +59,9 @@ export function renderMarkdown(input) {
     }
 
     // Fenced code block
-    const fenceMatch = line.match(/^\s*```([A-Za-z0-9_+-]*)\s*$/);
+    // Any line opening with ``` starts a block; only the first word of the
+    // info string (e.g. "go" in "```go main.go") is shown as the language.
+    const fenceMatch = line.match(/^\s*```\s*(\S*)/);
     if (fenceMatch) {
       const lang = fenceMatch[1];
       const codeLines = [];
@@ -158,6 +160,10 @@ export function renderMarkdown(input) {
     }
     if (paraLines.length > 0) {
       out.push(`<p>${paraLines.join("<br>")}</p>`);
+    } else {
+      // No branch consumed this line; render it as text so the loop always advances.
+      out.push(`<p>${renderInline(line)}</p>`);
+      i++;
     }
   }
 
