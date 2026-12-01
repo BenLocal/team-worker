@@ -57,11 +57,8 @@ func TranscriptEvidence(root, client, id string) (string, error) {
 	omitted := false
 	for scan.Scan() {
 		var rec struct {
-			Type      string          `json:"type"`
-			ID        string          `json:"id"`
-			SessionID string          `json:"sessionId"`
-			Message   json.RawMessage `json:"message"`
-			Payload   struct {
+			Type    string `json:"type"`
+			Payload struct {
 				ID      string          `json:"id"`
 				Role    string          `json:"role"`
 				Type    string          `json:"type"`
@@ -72,20 +69,11 @@ func TranscriptEvidence(root, client, id string) (string, error) {
 		if json.Unmarshal(scan.Bytes(), &rec) != nil {
 			continue
 		}
-		if rec.SessionID == id || rec.Type == "session" && rec.ID == id || rec.Type == "session_meta" && rec.Payload.ID == id {
+		if rec.Type == "session_meta" && rec.Payload.ID == id {
 			matched = true
 		}
 		var role, text string
 		switch client {
-		case "claude", "pi":
-			var msg struct {
-				Role    string          `json:"role"`
-				Content json.RawMessage `json:"content"`
-			}
-			if json.Unmarshal(rec.Message, &msg) == nil {
-				role = msg.Role
-				text = messageText(msg.Content)
-			}
 		case "codex":
 			if rec.Type == "response_item" {
 				role = rec.Payload.Role

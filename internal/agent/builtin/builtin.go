@@ -1,21 +1,15 @@
-// Package builtin holds team-worker's built-in agent adapters, one file per
-// CLI. The agent package knows how adapters behave; this package says which
-// CLIs exist and how each one is started.
+// Package builtin holds team-worker's built-in agent adapter for Codex. The
+// agent package knows how adapters behave; this package says how Codex is
+// started. Other CLIs can still be added as TOML adapters.
 package builtin
 
 import "github.com/benlocal/team-worker/internal/agent"
 
-var (
-	arg   = agent.PromptMode{Kind: "arg"}
-	paste = agent.PromptMode{Kind: "paste"}
-	stdin = agent.PromptMode{Kind: "stdin"}
-)
-
-func flag(flags ...string) agent.PromptMode { return agent.PromptMode{Kind: "flag", Flags: flags} }
+var arg = agent.PromptMode{Kind: "arg"}
 
 // Defs lists the built-in adapters.
 func Defs() []agent.Def {
-	return []agent.Def{claude(), codex(), gemini(), kimi(), qwen(), opencode(), dsh(), pi()}
+	return []agent.Def{codex()}
 }
 
 // Registry returns a registry with only the built-in adapters.

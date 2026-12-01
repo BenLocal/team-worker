@@ -37,8 +37,7 @@ func (s *Server) memberUser(ctx context.Context, team, name string) string {
 
 // captureSession fills in a session id the CLI could not be given before
 // it started: Codex's, matched in its transcripts by workspace and agent
-// identity, and dsh's, matched in its session logs the same way. Other
-// CLIs know their id from the start.
+// identity.
 func (s *Server) captureSession(ctx context.Context, team, name string) (model.Session, error) {
 	session, err := s.store.GetSession(ctx, team, name, s.memberUser(ctx, team, name))
 	if err != nil || session.SessionID != "" || !capturesSession(session.Client) {
@@ -63,25 +62,6 @@ func (s *Server) captureSession(ctx context.Context, team, name string) (model.S
 		if err != nil {
 			return session, err
 		}
-	case "dsh":
-		root, err := cliHome("DSH_HOME", ".dsh")
-		if err != nil {
-			return session, err
-		}
-		id, err = agent.CaptureDshSession(filepath.Join(root, "sessions"), session.Cwd, rec.AgentID, started)
-		if err != nil {
-			return session, err
-		}
-	case "opencode":
-		// opencode keeps its database under the XDG data directory.
-		root, err := cliHome("XDG_DATA_HOME", filepath.Join(".local", "share"))
-		if err != nil {
-			return session, err
-		}
-		id, err = agent.CaptureOpencodeSession(ctx, filepath.Join(root, "opencode", "opencode.db"), session.Cwd, rec.AgentID, started)
-		if err != nil {
-			return session, err
-		}
 	}
 	if id == "" {
 		return session, nil
@@ -99,7 +79,7 @@ func (s *Server) captureSession(ctx context.Context, team, name string) (model.S
 // capturesSession reports whether the daemon finds a client's session id in
 // its files, for CLIs that may not report it themselves.
 func capturesSession(client string) bool {
-	return client == "codex" || client == "dsh" || client == "opencode"
+	return client == "codex"
 }
 
 // cliHome is where a CLI keeps its state: the directory env names, or dir in

@@ -66,33 +66,34 @@ func TestCostReportShowAndEnforcedBudget(t *testing.T) {
 	}
 }
 
-func TestCostSyncRecordsClaudeSessionTokens(t *testing.T) {
+func TestCostSyncRecordsCodexSessionTokens(t *testing.T) {
 	h := newHarness(t)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
 	h.run("team", "spawn-team", "--no-start", "demo")
 	ctx := context.Background()
 	if _, err := h.api.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "alice", AgentID: "a1", RunID: "run1", Backend: "subprocess"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.api.SaveSession(ctx, model.Session{Team: "demo", Agent: "alice", RunID: "run1", Client: "claude", SessionID: "sess-1", Command: []string{"claude"}}); err != nil {
+	if _, err := h.api.SaveSession(ctx, model.Session{Team: "demo", Agent: "alice", RunID: "run1", Client: "codex", SessionID: "sess-1", Command: []string{"codex"}}); err != nil {
 		t.Fatal(err)
 	}
 	home, _ := os.UserHomeDir()
-	transcript := filepath.Join(home, ".claude", "projects", "-work", "sess-1.jsonl")
-	if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
+	rollout := filepath.Join(home, ".codex", "sessions", "2026", "12", "01", "rollout-2026-12-01T09-00-00-sess-1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(rollout), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	write := func(output int) {
-		line := `{"type":"assistant","message":{"id":"m1","model":"claude-x","usage":{"input_tokens":5,"cache_read_input_tokens":95,"output_tokens":` +
-			strconv.Itoa(output) + `}}}` + "\n"
-		if err := os.WriteFile(transcript, []byte(line), 0o644); err != nil {
+		lines := `{"type":"turn_context","payload":{"model":"gpt-x"}}` + "\n" +
+			`{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"output_tokens":` +
+			strconv.Itoa(output) + `}}}}` + "\n"
+		if err := os.WriteFile(rollout, []byte(lines), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	write(7)
 	var res struct{ Recorded []model.CostEvent }
 	h.json(&res, "cost", "sync", "demo")
-	if len(res.Recorded) != 1 || res.Recorded[0].InputTokens != 100 || res.Recorded[0].OutputTokens != 7 || res.Recorded[0].Model != "claude-x" {
+	if len(res.Recorded) != 1 || res.Recorded[0].InputTokens != 100 || res.Recorded[0].OutputTokens != 7 || res.Recorded[0].Model != "gpt-x" {
 		t.Fatalf("sync = %+v", res)
 	}
 	// A later capture of the same session replaces the totals.

@@ -15,7 +15,7 @@ func TestRemoveMemberDropsItsAgentAndSession(t *testing.T) {
 	if _, err := s.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "alice", RunID: "run-1", Backend: "tmux"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SaveSession(ctx, model.Session{Team: "demo", Agent: "alice", RunID: "run-1", Client: "claude", SessionID: "s-1"}); err != nil {
+	if _, err := s.SaveSession(ctx, model.Session{Team: "demo", Agent: "alice", RunID: "run-1", Client: "codex", SessionID: "s-1"}); err != nil {
 		t.Fatal(err)
 	}
 	s.Probe = func(model.Agent) (bool, bool) { return false, true }

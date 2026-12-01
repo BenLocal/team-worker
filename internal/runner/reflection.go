@@ -54,12 +54,6 @@ func Reflect(ctx context.Context, cfg model.ReflectionConfig, prompt string) (st
 		}
 	}
 	client := agent.SessionClient(req.Command)
-	if client == "pi" {
-		req.Command = append(req.Command, "--no-tools", "--no-session", "--no-extensions", "--no-mcp", "--no-skills", "--no-context-files")
-	}
-	if client == "claude" {
-		req.Command = append(req.Command, "--tools", "", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`)
-	}
 	if client == "codex" {
 		req.Command = slices.DeleteFunc(req.Command, func(arg string) bool { return arg == "--dangerously-bypass-approvals-and-sandbox" })
 		if !slices.Contains(req.Command, "--no-daemon") {
@@ -74,14 +68,10 @@ func Reflect(ctx context.Context, cfg model.ReflectionConfig, prompt string) (st
 	adapter := registry.For(req.Command)
 	plan := adapter.Prepare(agent.Session{Command: req.Command, Prompt: prompt})
 	// Pass large evidence through stdin to avoid the OS per-argument limit.
-	if client == "claude" || client == "pi" || client == "codex" {
+	if client == "codex" {
 		for i := len(plan.Args) - 1; i >= 0; i-- {
 			if plan.Args[i] == prompt {
-				if client == "codex" {
-					plan.Args[i] = "-"
-				} else {
-					plan.Args = append(plan.Args[:i], plan.Args[i+1:]...)
-				}
+				plan.Args[i] = "-"
 				plan.Stdin = prompt
 				break
 			}

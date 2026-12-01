@@ -63,22 +63,10 @@ func transcriptEvidence(session model.Session) (string, error) {
 	}
 	var root string
 	switch session.Client {
-	case "claude":
-		root = os.Getenv("CLAUDE_CONFIG_DIR")
-		if root == "" {
-			root = filepath.Join(home, ".claude")
-		}
-		root = filepath.Join(root, "projects")
 	case "codex":
 		root = os.Getenv("CODEX_HOME")
 		if root == "" {
 			root = filepath.Join(home, ".codex")
-		}
-		root = filepath.Join(root, "sessions")
-	case "pi":
-		root = os.Getenv("PI_CODING_AGENT_DIR")
-		if root == "" {
-			root = filepath.Join(home, ".pi", "agent")
 		}
 		root = filepath.Join(root, "sessions")
 	default:

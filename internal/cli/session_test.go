@@ -18,8 +18,8 @@ func supervisedFixture(t *testing.T, h *harness, max int) (string, string) {
 	h.run("team", "add-member", "demo", "alice")
 	dir := t.TempDir()
 	log := filepath.Join(dir, "attempts")
-	command := filepath.Join(dir, "claude")
-	if err := os.WriteFile(command, []byte("#!/bin/sh\nprintf 'ATTEMPT:%s:%s\\n' \"$1\" \"$2\" >> \"$ATTEMPT_LOG\"\nexit 1\n"), 0o755); err != nil {
+	command := filepath.Join(dir, "codex")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\nprintf 'ATTEMPT:%s:%s:%s\\n' \"$1\" \"$2\" \"$3\" >> \"$ATTEMPT_LOG\"\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ATTEMPT_LOG", log)
@@ -27,7 +27,7 @@ func supervisedFixture(t *testing.T, h *harness, max int) (string, string) {
 	if _, err := h.api.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "alice", AgentID: "alice-id", RunID: "initial", Backend: "subprocess", PID: os.Getpid(), Command: []string{command}, Cwd: dir}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.api.SaveSession(ctx, model.Session{Team: "demo", Agent: "alice", RunID: "initial", Client: "claude", SessionID: "exact-id", Command: []string{command}, Cwd: dir, Backend: "subprocess", KeepAlive: true, MaxRestarts: max, RestartDelayMillis: 1}); err != nil {
+	if _, err := h.api.SaveSession(ctx, model.Session{Team: "demo", Agent: "alice", RunID: "initial", Client: "codex", SessionID: "exact-id", Command: []string{command}, Cwd: dir, Backend: "subprocess", KeepAlive: true, MaxRestarts: max, RestartDelayMillis: 1}); err != nil {
 		t.Fatal(err)
 	}
 	return command, log
@@ -45,7 +45,7 @@ func TestKeepaliveHasBoundedRetriesAndExactResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	if len(lines) != 3 || lines[1] != "ATTEMPT:--resume:exact-id" || lines[2] != "ATTEMPT:--resume:exact-id" {
+	if len(lines) != 3 || lines[1] != "ATTEMPT:exec:resume:exact-id" || lines[2] != "ATTEMPT:exec:resume:exact-id" {
 		t.Fatalf("attempts: %q", data)
 	}
 	session, err := h.api.GetSession(context.Background(), "demo", "alice", "")
@@ -72,7 +72,7 @@ func TestManualResumeDryRunUsesSavedSession(t *testing.T) {
 	h := newHarness(t)
 	_, _ = supervisedFixture(t, h, 0)
 	out, ok := h.run("--json", "agent", "resume", "demo", "alice", "--dry-run")
-	if !ok || !strings.Contains(out, "--resume") || !strings.Contains(out, "exact-id") {
+	if !ok || !strings.Contains(out, `"resume",`) || !strings.Contains(out, `"exact-id"`) {
 		t.Fatalf("%v %s", ok, out)
 	}
 }
@@ -120,7 +120,7 @@ func TestStopDuringBackoffPreventsAnotherAttempt(t *testing.T) {
 		t.Fatal("supervisor did not stop")
 	}
 	data, err := os.ReadFile(log)
-	if err != nil || string(data) != "ATTEMPT::\n" {
+	if err != nil || string(data) != "ATTEMPT:::\n" {
 		t.Fatalf("restarted after stop: %q %v", data, err)
 	}
 }
@@ -169,7 +169,7 @@ func TestSessionClearForgetsSavedSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, run := range map[string]string{"alice": "initial", "bob": "bob-run"} {
-		if _, err := h.api.SaveSession(ctx, model.Session{Team: "demo", Agent: name, RunID: run, Client: "claude", SessionID: name + "-session", Command: []string{command}}); err != nil {
+		if _, err := h.api.SaveSession(ctx, model.Session{Team: "demo", Agent: name, RunID: run, Client: "codex", SessionID: name + "-session", Command: []string{command}}); err != nil {
 			t.Fatal(err)
 		}
 	}

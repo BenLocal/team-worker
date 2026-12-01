@@ -78,12 +78,11 @@ func (a *app) hookCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hook",
 		Short: "Agent CLI hook handlers that deliver team messages and tasks",
-		Long: "Handlers for agent CLI hooks (Claude Code format). spawn installs them for adapters\n" +
-			"that support hooks; `hook settings` prints them for a session you start yourself.\n" +
-			"Handlers read the hook JSON on stdin, always exit 0, and print nothing on errors.",
+		Long: "Handlers for agent CLI hooks (Codex hook format). spawn installs them for adapters\n" +
+			"that support hooks. Handlers read the hook JSON on stdin, always exit 0, and print\n" +
+			"nothing on errors.",
 	}
-	cmd.AddCommand(a.hookStopCmd(), a.hookPostToolCmd(), a.hookSessionStartCmd(), a.hookPromptSubmitCmd(),
-		a.hookNotificationCmd(), a.hookSettingsCmd())
+	cmd.AddCommand(a.hookStopCmd(), a.hookPostToolCmd(), a.hookSessionStartCmd(), a.hookPromptSubmitCmd())
 	return cmd
 }
 
@@ -400,29 +399,6 @@ func (a *app) hookPromptSubmitCmd() *cobra.Command {
 	return cmd
 }
 
-func (a *app) hookNotificationCmd() *cobra.Command {
-	var t hookTarget
-	var activity string
-	cmd := &cobra.Command{
-		Use:   "notification",
-		Short: "Notification hook: record that the agent waits at its prompt or asks the user",
-		Long: "The hook settings pick --activity by notification type: waiting for idle_prompt\n" +
-			"(also covers a turn the user interrupted, which runs no Stop hook), blocked for\n" +
-			"permission_prompt and elicitation_dialog.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			a.readHookInput()
-			if act := model.AgentActivity(activity); t.resolve() && act.Valid() {
-				a.reportActivity(cmd.Context(), t, act)
-			}
-			return nil
-		},
-	}
-	t.flags(cmd)
-	cmd.Flags().StringVar(&activity, "activity", "", "Activity to report: waiting or blocked")
-	return cmd
-}
-
 // teamContext restores saved instructions and the current task board.
 func (a *app) teamContext(ctx context.Context, t hookTarget, cwd string) (string, error) {
 	c := a.client()
@@ -464,28 +440,6 @@ func (a *app) teamContext(ctx context.Context, t hookTarget, cwd string) (string
 	}
 	return spawn.BuildPrompt(spawn.PromptParams{AgentName: t.agent, AgentID: id.AgentID, AgentType: agentType,
 		Team: t.team, Leader: leaderOf(team), User: t.user, Workspace: cwd, TeamPrompt: prompt, Task: agentInstructions}) + personal.Context + "\n## Current Tasks\n\n" + taskText + "\n", nil
-}
-
-func (a *app) hookSettingsCmd() *cobra.Command {
-	var t hookTarget
-	cmd := &cobra.Command{
-		Use:   "settings",
-		Short: "Print Claude Code settings that install the team-worker hooks",
-		Long: "Print the --settings JSON that spawn passes to Claude Code, so a session you start\n" +
-			"yourself can take part in a team, for example as its leader:\n" +
-			"  export TEAM_WORKER_AGENT_NAME=leader TEAM_WORKER_TEAM_NAME=demo\n" +
-			"  claude --settings \"$(team-worker hook settings --role leader)\"",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !t.resolve() {
-				return a.fail(fmt.Errorf("set --team and --agent (or TEAM_WORKER_TEAM_NAME and TEAM_WORKER_AGENT_NAME)"))
-			}
-			fmt.Fprintln(a.out, agent.ClaudeHookSettings(workerBinary(), t.team, t.agent, t.leader()))
-			return nil
-		},
-	}
-	t.flags(cmd)
-	return cmd
 }
 
 // personalUpdates runs only at executor hook boundaries; it never types into a pane.

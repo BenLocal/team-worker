@@ -545,16 +545,12 @@ func BuildMemberInstructions(ctx context.Context, c *client.Client, teamName, na
 	return base + personal.Context, nil
 }
 
-// HidePrompt shortens the prompt and hook settings arguments so dry-run
-// output stays readable.
+// HidePrompt shortens the prompt argument so dry-run output stays readable.
 func HidePrompt(args []string, prompt string) []string {
 	out := make([]string, len(args))
 	for i, a := range args {
-		switch {
-		case a == prompt:
+		if a == prompt {
 			a = fmt.Sprintf("<prompt: %d chars>", len(prompt))
-		case strings.HasPrefix(a, `{"hooks":`):
-			a = "<team-worker hooks: see `team-worker hook settings`>"
 		}
 		out[i] = a
 	}

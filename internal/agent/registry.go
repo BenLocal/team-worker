@@ -189,7 +189,7 @@ func (f file) build(path string, defs []Def) (*cli, error) {
 	}
 	if f.Hooks != nil {
 		if *f.Hooks && c.hooks == nil {
-			return nil, fmt.Errorf("hooks = true needs extends with a built-in adapter that has hooks (claude, codex or pi)")
+			return nil, fmt.Errorf("hooks = true needs extends with a built-in adapter that has hooks (codex)")
 		}
 		c.hooksOn = *f.Hooks
 	}

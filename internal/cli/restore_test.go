@@ -49,7 +49,7 @@ func TestRestoreResumesOnlyAgentsARestartLeftBehind(t *testing.T) {
 	h.run("team", "spawn-team", "--no-start", "demo")
 	dir := t.TempDir()
 	log := filepath.Join(dir, "attempts")
-	command := filepath.Join(dir, "claude")
+	command := filepath.Join(dir, "codex")
 	if err := os.WriteFile(command, []byte("#!/bin/sh\nprintf '%s %s\\n' \"$TEAM_WORKER_AGENT_NAME\" \"$*\" >> \"$ATTEMPT_LOG\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestRestoreResumesOnlyAgentsARestartLeftBehind(t *testing.T) {
 			t.Fatal(err)
 		}
 		if a.session {
-			if _, err := h.api.SaveSession(ctx, model.Session{Team: "demo", Agent: a.name, RunID: "before", Client: "claude",
+			if _, err := h.api.SaveSession(ctx, model.Session{Team: "demo", Agent: a.name, RunID: "before", Client: "codex",
 				SessionID: a.name + "-session", Command: []string{command}, Cwd: dir, Backend: "subprocess"}); err != nil {
 				t.Fatal(err)
 			}

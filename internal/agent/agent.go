@@ -38,7 +38,7 @@ type Plan struct {
 	// Stdin is fed to a subprocess agent.
 	Stdin string
 	Env   EnvPlan
-	// Files are written before the agent starts, e.g. a pi extension.
+	// Files are written before the agent starts, e.g. an extension the CLI loads.
 	Files []File
 }
 

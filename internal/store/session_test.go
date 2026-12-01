@@ -21,7 +21,7 @@ func TestSessionsSurviveExitAndReopen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = s.SaveSession(ctx, model.Session{Team: "demo", Agent: name, RunID: name + "-run", Client: "claude", SessionID: name + "-session", Cwd: "/shared", Command: []string{"claude"}})
+		_, err = s.SaveSession(ctx, model.Session{Team: "demo", Agent: name, RunID: name + "-run", Client: "codex", SessionID: name + "-session", Cwd: "/shared", Command: []string{"claude"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,7 +58,7 @@ func TestOldRunCannotExitOrOverwriteNewSession(t *testing.T) {
 		if _, err := s.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "alice", RunID: run}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.SaveSession(ctx, model.Session{Team: "demo", Agent: "alice", RunID: run, Client: "claude", SessionID: run}); err != nil {
+		if _, err := s.SaveSession(ctx, model.Session{Team: "demo", Agent: "alice", RunID: run, Client: "codex", SessionID: run}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -66,7 +66,7 @@ func TestOldRunCannotExitOrOverwriteNewSession(t *testing.T) {
 	if err != nil || res.Changed {
 		t.Fatalf("late exit: %+v %v", res, err)
 	}
-	if _, err := s.SaveSession(ctx, model.Session{Team: "demo", Agent: "alice", RunID: "old", Client: "claude", SessionID: "wrong"}); KindOf(err) != KindConflict {
+	if _, err := s.SaveSession(ctx, model.Session{Team: "demo", Agent: "alice", RunID: "old", Client: "codex", SessionID: "wrong"}); KindOf(err) != KindConflict {
 		t.Fatalf("late capture: %v", err)
 	}
 	got, err := s.GetAgent(ctx, "demo", "alice")

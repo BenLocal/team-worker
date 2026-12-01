@@ -80,12 +80,12 @@ func TestLaunchRejectsMissingCommand(t *testing.T) {
 }
 
 func TestComposeEnvLayers(t *testing.T) {
-	caller := []string{"PATH=/usr/bin", "HOME=/home/u", "TERM=dumb", "TMUX=/tmp/tmux", "CLAUDECODE=1",
+	caller := []string{"PATH=/usr/bin", "HOME=/home/u", "TERM=dumb", "TMUX=/tmp/tmux", "NESTED_AGENT=1",
 		"SECRET=s3", "GATEWAY_KEY=k1", "KEEP=yes"}
 	env, err := ComposeEnv(EnvSpec{
 		Caller:      caller,
-		Adapter:     agent.EnvPlan{Unset: []string{"CLAUDECODE"}, Set: map[string]string{"A": "adapter"}},
-		AdapterName: "claude (builtin)",
+		Adapter:     agent.EnvPlan{Unset: []string{"NESTED_AGENT"}, Set: map[string]string{"A": "adapter"}},
+		AdapterName: "codex (builtin)",
 		Layers: []EnvLayer{
 			{Name: "template", Set: map[string]string{"A": "template", "API_KEY": "${GATEWAY_KEY}"}},
 			{Name: "--env", Set: map[string]string{"A": "cli"}, Unset: []string{"SECRET"}},
@@ -103,7 +103,7 @@ func TestComposeEnvLayers(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, env.Vars[k], v)
 		}
 	}
-	for _, k := range []string{"TMUX", "CLAUDECODE", "SECRET"} {
+	for _, k := range []string{"TMUX", "NESTED_AGENT", "SECRET"} {
 		if _, ok := env.Vars[k]; ok {
 			t.Errorf("%s should be removed", k)
 		}
@@ -162,7 +162,7 @@ func (f fileAdapter) Prepare(s agent.Session) agent.Plan {
 
 func TestStartWritesAdapterFiles(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "run", "pi", "ext.ts")
+	path := filepath.Join(dir, "run", "ext", "ext.ts")
 	b, err := Build(Options{Backend: "subprocess", Command: []string{"sh", "-c", "true"}, Adapter: fileAdapter{path},
 		Team: "demo", Agent: "a", Cwd: dir, LogPath: filepath.Join(dir, "a.log")})
 	if err != nil {

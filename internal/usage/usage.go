@@ -33,48 +33,6 @@ func scanLines(r io.Reader, fn func([]byte)) error {
 	return sc.Err()
 }
 
-// Claude totals a Claude Code project transcript. Claude writes one line per
-// content block and repeats the message's usage on each, so usage is counted
-// once per message id. Cache reads and writes are input tokens.
-func Claude(r io.Reader) (Tokens, error) {
-	type use struct {
-		Input         int64 `json:"input_tokens"`
-		CacheCreation int64 `json:"cache_creation_input_tokens"`
-		CacheRead     int64 `json:"cache_read_input_tokens"`
-		Output        int64 `json:"output_tokens"`
-	}
-	t := Tokens{Provider: "anthropic"}
-	byMessage := map[string]use{}
-	var order []string
-	err := scanLines(r, func(line []byte) {
-		var rec struct {
-			Type    string `json:"type"`
-			Message struct {
-				ID    string `json:"id"`
-				Model string `json:"model"`
-				Usage *use   `json:"usage"`
-			} `json:"message"`
-		}
-		if json.Unmarshal(line, &rec) != nil || rec.Type != "assistant" || rec.Message.Usage == nil || rec.Message.ID == "" {
-			return
-		}
-		if _, seen := byMessage[rec.Message.ID]; !seen {
-			order = append(order, rec.Message.ID)
-		}
-		// Later lines of a message carry the final output count.
-		byMessage[rec.Message.ID] = *rec.Message.Usage
-		if rec.Message.Model != "" && rec.Message.Model != "<synthetic>" {
-			t.Model = rec.Message.Model
-		}
-	})
-	for _, id := range order {
-		u := byMessage[id]
-		t.Input += u.Input + u.CacheCreation + u.CacheRead
-		t.Output += u.Output
-	}
-	return t, err
-}
-
 // Codex reads a Codex rollout. token_count events carry running totals, so
 // the last one is the session's usage.
 func Codex(r io.Reader) (Tokens, error) {
@@ -106,16 +64,6 @@ func Codex(r io.Reader) (Tokens, error) {
 	return t, err
 }
 
-// ClaudeFile finds the transcript of a Claude Code session under
-// <home>/.claude/projects, whose directory names encode the working directory.
-func ClaudeFile(claudeDir, sessionID string) (string, error) {
-	matches, err := filepath.Glob(filepath.Join(claudeDir, "projects", "*", sessionID+".jsonl"))
-	if err != nil || len(matches) == 0 {
-		return "", err
-	}
-	return matches[0], nil
-}
-
 // CodexFile finds the rollout of a Codex session under <codex home>/sessions;
 // rollout names end with the session id.
 func CodexFile(codexDir, sessionID string) (string, error) {
@@ -136,8 +84,7 @@ func CodexFile(codexDir, sessionID string) (string, error) {
 	return found, err
 }
 
-// Session reads the usage of one native session of client ("claude" or
-// "codex"). It reports ok=false when the client is unsupported or the session
+// Session reads the usage of one native session of client ("codex"). It reports ok=false when the client is unsupported or the session
 // file does not exist (yet).
 func Session(client, sessionID string) (t Tokens, ok bool, err error) {
 	if sessionID == "" || strings.ContainsAny(sessionID, `/\`) {
@@ -150,13 +97,6 @@ func Session(client, sessionID string) (t Tokens, ok bool, err error) {
 	var path string
 	var parse func(io.Reader) (Tokens, error)
 	switch client {
-	case "claude":
-		dir := os.Getenv("CLAUDE_CONFIG_DIR")
-		if dir == "" {
-			dir = filepath.Join(home, ".claude")
-		}
-		path, err = ClaudeFile(dir, sessionID)
-		parse = Claude
 	case "codex":
 		dir := os.Getenv("CODEX_HOME")
 		if dir == "" {

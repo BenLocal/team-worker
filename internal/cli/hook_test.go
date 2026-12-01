@@ -165,39 +165,6 @@ func TestSessionStartHookRestoresContext(t *testing.T) {
 	}
 }
 
-func TestHookSettings(t *testing.T) {
-	h := newHarness(t)
-	out, ok := h.run("hook", "settings", "--team", "demo", "--agent", "leader", "--role", "leader")
-	if !ok {
-		t.Fatal(out)
-	}
-	var settings struct {
-		Hooks map[string][]struct {
-			Matcher string `json:"matcher"`
-			Hooks   []struct {
-				Command string `json:"command"`
-				Timeout int    `json:"timeout"`
-			} `json:"hooks"`
-		} `json:"hooks"`
-	}
-	if err := json.Unmarshal([]byte(out), &settings); err != nil {
-		t.Fatal(err)
-	}
-	stop := settings.Hooks["Stop"][0].Hooks[0]
-	if !strings.Contains(stop.Command, "hook stop --team 'demo' --agent 'leader' --role leader") || stop.Timeout <= 600 {
-		t.Fatalf("stop hook: %+v", stop)
-	}
-	if settings.Hooks["SessionStart"][0].Matcher != "startup|resume|clear|compact" || len(settings.Hooks["PostToolUse"]) != 1 {
-		t.Fatalf("settings: %+v", settings.Hooks)
-	}
-	notify := settings.Hooks["Notification"]
-	if len(settings.Hooks["UserPromptSubmit"]) != 1 || len(notify) != 2 ||
-		notify[0].Matcher != "idle_prompt" || !strings.HasSuffix(notify[0].Hooks[0].Command, "--activity waiting") ||
-		notify[1].Matcher != "permission_prompt|elicitation_dialog" || !strings.HasSuffix(notify[1].Hooks[0].Command, "--activity blocked") {
-		t.Fatalf("activity hooks: %+v", settings.Hooks)
-	}
-}
-
 func TestHooksReportActivity(t *testing.T) {
 	h, ctx := newHookTeam(t)
 	h.api.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "alice", Backend: "tmux", Target: "%1"})
@@ -214,13 +181,10 @@ func TestHooksReportActivity(t *testing.T) {
 		want model.AgentActivity
 	}{
 		{append([]string{"prompt-submit"}, target...), model.ActivityWorking},
-		{append([]string{"notification", "--activity", "blocked"}, target...), model.ActivityBlocked},
-		// A tool running after the permission prompt ends the blocked state.
 		{append([]string{"post-tool-use"}, target...), model.ActivityWorking},
 		// Nothing left to do: the Stop hook lets the turn end at the prompt.
 		{append([]string{"stop", "--wait", "0"}, target...), model.ActivityWaiting},
 		{append([]string{"session-start"}, target...), model.ActivityWorking},
-		{append([]string{"notification", "--activity", "waiting"}, target...), model.ActivityWaiting},
 	}
 	for _, step := range steps {
 		h.hook(`{}`, step.args...)
@@ -241,7 +205,7 @@ func TestHooksStaySilentWhenDaemonIsDown(t *testing.T) {
 	dead.Close()
 	h := newHarness(t)
 	h.api = client.NewHTTP(url, dead.Client())
-	for _, event := range []string{"stop", "post-tool-use", "session-start", "prompt-submit", "notification"} {
+	for _, event := range []string{"stop", "post-tool-use", "session-start", "prompt-submit"} {
 		args := []string{"hook", event, "--team", "demo", "--agent", "alice"}
 		if event == "stop" {
 			args = append(args, "--wait", "1")

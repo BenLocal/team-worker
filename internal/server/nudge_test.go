@@ -14,14 +14,8 @@ import (
 )
 
 type fakePane struct {
-	screen string
-	typed  []string
+	typed []string
 }
-
-// claudeIdle is Claude Code waiting at its input box.
-const claudeIdle = "● done\n\n✻ Cooked for 7s\n" +
-	"────────────────────────────────────────\n❯\n────────────────────────────────────────\n" +
-	"  ⏵⏵ auto mode on (shift+tab to cycle)\n"
 
 func newNudgeFixture(t *testing.T, nudge bool) (*Nudger, *store.Store, *fakePane, *time.Time) {
 	t.Helper()
@@ -36,7 +30,7 @@ func newNudgeFixture(t *testing.T, nudge bool) (*Nudger, *store.Store, *fakePane
 	st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "alice", Backend: model.BackendAppServer, Target: "/tmp/alice.log", Nudge: nudge,
 		Command: []string{"codex"}})
 
-	pane := &fakePane{screen: claudeIdle}
+	pane := &fakePane{}
 	now := time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC)
 	n := NewNudger(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	n.Send = func(_ context.Context, _ model.Agent, text string) error {
@@ -157,7 +151,7 @@ func TestLeaderMayWaitForWorkingMembers(t *testing.T) {
 	n, st, pane, now := newNudgeFixture(t, true)
 	ctx := context.Background()
 	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "leader", Backend: model.BackendAppServer, Target: "%2", Nudge: true,
-		Command: []string{"claude"}}); err != nil {
+		Command: []string{"codex"}}); err != nil {
 		t.Fatal(err)
 	}
 	startTask(t, st, "leader")
@@ -171,7 +165,7 @@ func TestLeaderMayWaitForWorkingMembers(t *testing.T) {
 
 func TestStallReminderByScreen(t *testing.T) {
 	n, st, pane, now := newNudgeFixture(t, true)
-	// Claude without hook reports is judged by its unchanged idle screen.
+	// An agent that never reported activity counts as idle.
 	startTask(t, st, "alice")
 	advance(n, now, 11*time.Minute)
 	if len(pane.typed) != 1 {
@@ -222,7 +216,7 @@ func TestAgentStuckOnAPromptIsReportedOnce(t *testing.T) {
 func TestLeaderStuckOnAPromptIsNotReportedToItself(t *testing.T) {
 	n, st, _, now := newNudgeFixture(t, true)
 	if _, err := st.RegisterAgent(context.Background(), model.Agent{Team: "demo", Name: "leader", Backend: model.BackendAppServer,
-		Target: "%2", Nudge: true, Command: []string{"claude"}}); err != nil {
+		Target: "%2", Nudge: true, Command: []string{"codex"}}); err != nil {
 		t.Fatal(err)
 	}
 	setActivity(t, st, "leader", model.ActivityBlocked)
