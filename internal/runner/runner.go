@@ -6,6 +6,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -345,10 +346,15 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 		}
 		startedAt := time.Now()
 		teamName, agentName, runID, userName := req.Team, req.Name, req.RunID, req.User
-		keepAlive, maxRestarts, restartDelay := req.KeepAlive, req.MaxRestarts, req.RestartDelay
-		if maxRestarts == 0 {
-			maxRestarts = 3
+		restart := keepAliveRestart{
+			team: teamName, name: agentName, user: userName, startedAt: startedAt,
+			maxRestarts: req.MaxRestarts, delay: req.RestartDelay,
+			quickRestarts: req.QuickRestarts, envLayers: req.EnvLayers,
 		}
+		if restart.maxRestarts == 0 {
+			restart.maxRestarts = 3
+		}
+		keepAlive := req.KeepAlive
 		inst, startErr := e.AppServer.Start(ctx, appserver.StartConfig{
 			Team:                  teamName,
 			Agent:                 agentName,
@@ -383,7 +389,7 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 				}
 				_, _ = c.AgentExitedRun(bg, teamName, agentName, runID, exitCode)
 				if keepAlive {
-					go restartAppServerAgent(e, teamName, agentName, userName, startedAt, maxRestarts, restartDelay)
+					go restartAppServerAgent(e, restart)
 				}
 			},
 		})
@@ -425,13 +431,51 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 	return result, nil
 }
 
-// restartAppServerAgent waits for a short backoff and resumes a keepalive
-// app-server agent unless it was stopped or already replaced.
-func restartAppServerAgent(e Env, team, name, user string, startedAt time.Time, maxRestarts int, delay time.Duration) {
+// keepAliveRestart is what a keepalive app-server agent needs to be resumed
+// after an unexpected exit.
+type keepAliveRestart struct {
+	team, name, user string
+	startedAt        time.Time
+	// maxRestarts limits restarts without a run lasting a minute.
+	maxRestarts int
+	delay       time.Duration
+	// quickRestarts is how many restarts led to the current run since the
+	// last run that lasted a minute.
+	quickRestarts int
+	// envLayers are the spawn's resolved layers (profile, template, --env),
+	// which the daemon environment alone may not provide.
+	envLayers []spawn.EnvLayer
+}
+
+// next decides the restart after a run that lasted ran: quick is the number
+// of restarts since the last run that lasted a minute, and ok is false once
+// that reaches maxRestarts.
+func (r keepAliveRestart) next(ran time.Duration) (quick int, delay time.Duration, ok bool) {
+	if ran < time.Minute {
+		quick = r.quickRestarts
+		if quick >= r.maxRestarts {
+			return quick, 0, false
+		}
+	}
+	delay = r.delay
 	if delay <= 0 {
 		delay = time.Second
 	}
-	if time.Since(startedAt) < time.Minute && maxRestarts <= 0 {
+	for range quick {
+		delay = min(delay*2, time.Minute)
+	}
+	return quick, delay, true
+}
+
+// restartAppServerAgent waits for a backoff and resumes a keepalive
+// app-server agent unless it was stopped or already replaced. It gives up
+// once maxRestarts restarts happened without any run lasting a minute; the
+// backoff doubles with each of those restarts.
+func restartAppServerAgent(e Env, r keepAliveRestart) {
+	log := slog.Default().With("team", r.team, "agent", r.name)
+	quick, delay, ok := r.next(time.Since(r.startedAt))
+	if !ok {
+		log.Warn("keepalive agent exited too often; not restarting", "restarts", quick)
 		return
 	}
 	timer := time.NewTimer(delay)
@@ -440,24 +484,24 @@ func restartAppServerAgent(e Env, team, name, user string, startedAt time.Time, 
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cur, err := e.Client.GetAgent(ctx, team, name)
-	if err != nil || cur.StopRequested || isRunning(cur) {
+	cur, err := e.Client.GetAgent(ctx, r.team, r.name)
+	if err != nil {
+		log.Warn("keepalive restart: look up agent", "err", err)
 		return
 	}
-	nextMax := maxRestarts - 1
-	nextDelay := min(delay*2, time.Minute)
-	if time.Since(startedAt) >= time.Minute {
-		nextMax = 3
-		nextDelay = time.Second
+	if cur.StopRequested || isRunning(cur) {
+		return
 	}
-	_, _ = Resume(ctx, e, ResumeRequest{
-		Team:         team,
-		Name:         name,
-		User:         user,
-		MaxRestarts:  &nextMax,
-		RestartDelay: &nextDelay,
-		Replace:      true,
-	})
+	if _, err := Resume(ctx, e, ResumeRequest{
+		Team:          r.team,
+		Name:          r.name,
+		User:          r.user,
+		EnvLayers:     r.envLayers,
+		Replace:       true,
+		QuickRestarts: quick + 1,
+	}); err != nil {
+		log.Warn("keepalive restart failed", "err", err)
+	}
 }
 
 // BuildMemberInstructions renders the complete per-session developerInstructions

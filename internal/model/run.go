@@ -40,15 +40,18 @@ type SpawnRequest struct {
 	KeepAlive       bool          `json:"keepalive,omitempty"`
 	MaxRestarts     int           `json:"maxRestarts,omitempty"`
 	RestartDelay    time.Duration `json:"restartDelay,omitempty"`
-	Team            string        `json:"team"`
-	Name            string        `json:"name"`
-	AgentID         string        `json:"agentId,omitempty"`
-	AgentType       string        `json:"agentType,omitempty"`
-	Task            string        `json:"task,omitempty"`
-	TaskSet         bool          `json:"taskSet,omitempty"`
-	Backend         string        `json:"backend"`
-	Command         []string      `json:"command,omitempty"`
-	Cwd             string        `json:"cwd,omitempty"`
+	// QuickRestarts counts the keepalive restarts in a row whose previous run
+	// lasted under a minute; it is daemon-internal and never sent over the API.
+	QuickRestarts int      `json:"-"`
+	Team          string   `json:"team"`
+	Name          string   `json:"name"`
+	AgentID       string   `json:"agentId,omitempty"`
+	AgentType     string   `json:"agentType,omitempty"`
+	Task          string   `json:"task,omitempty"`
+	TaskSet       bool     `json:"taskSet,omitempty"`
+	Backend       string   `json:"backend"`
+	Command       []string `json:"command,omitempty"`
+	Cwd           string   `json:"cwd,omitempty"`
 	// Workspace forces a git worktree on (true) or off (false); nil follows
 	// the daemon's workspace mode. Repos are the repositories to give the
 	// agent worktrees of, as paths on the daemon's machine; CallerDir is a
@@ -106,6 +109,8 @@ type ResumeRequest struct {
 	Profile      string         `json:"profile,omitempty"`
 	Replace      bool           `json:"replace,omitempty"`
 	DryRun       bool           `json:"dryRun,omitempty"`
+	// QuickRestarts carries SpawnRequest.QuickRestarts across a keepalive restart.
+	QuickRestarts int `json:"-"`
 }
 
 // RestoredAgent is one agent a restore tried to resume: Status is "resumed"

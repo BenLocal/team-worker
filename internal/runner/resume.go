@@ -59,5 +59,5 @@ func Resume(ctx context.Context, e Env, in ResumeRequest) (Result, error) {
 		Task: task, TaskSet: in.Task != nil, Command: session.Command, Backend: backend, Cwd: session.Cwd,
 		SkipPerms: session.SkipPermissions, KeepAlive: session.KeepAlive, MaxRestarts: session.MaxRestarts,
 		RestartDelay: time.Duration(session.RestartDelayMillis) * time.Millisecond, ResumeID: session.SessionID,
-		Replace: in.Replace, DryRun: in.DryRun, EnvLayers: layers})
+		Replace: in.Replace, DryRun: in.DryRun, EnvLayers: layers, QuickRestarts: in.QuickRestarts})
 }
