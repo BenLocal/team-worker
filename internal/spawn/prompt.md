@@ -55,6 +55,11 @@
 - Save one fact per entry when it is confirmed and will matter again: environment and deployment conventions, root causes and fixes of problems you hit, and rules or preferences set by the user or leader. Include the date and evidence (command, file, commit or task ID); mark inferences as unverified.
 - Never save secrets, tokens, passwords or personal data, and do not save task progress, temporary state or one-off output; those belong in task reports. Use `memory_forget` on an entry you find outdated or wrong, then save the correction if needed.
 
+## Code search
+
+- To find definitions, callers or implementation entry points, run `codegraph status` in the target repository. If it is indexed, prefer the CodeGraph MCP tool `codegraph_explore` for that repository. If the index or tool is unavailable, note the gap and start with a scoped search.
+- Use `rg` for text and `fd` for filenames. Start with the relevant directory and file types, then widen the search as needed. When you need both examples and a file count, collect the `rg -l` results once and use the same list for both.
+
 ## Waiting and background work
 
 - Process new messages before waiting again. While a background command runs or a future checkpoint is pending, continue authorized work that does not depend on it, such as offline tests, evidence analysis or reports. Stay within your assigned tasks and resource limits.

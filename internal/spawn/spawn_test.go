@@ -199,7 +199,7 @@ func TestBuildPromptPicksProtocolByRole(t *testing.T) {
 	worker := BuildPrompt(PromptParams{AgentName: "alice", Team: "demo", Leader: "lead"})
 	leader := BuildPrompt(PromptParams{AgentName: "lead", Team: "demo", Leader: "lead"})
 	for role, prompt := range map[string]string{"worker": worker, "leader": leader} {
-		for _, section := range []string{"## Waiting and background work\n", "## Evidence and checkpoints\n"} {
+		for _, section := range []string{"## Code search\n", "## Waiting and background work\n", "## Evidence and checkpoints\n"} {
 			if strings.Count(prompt, section) != 1 {
 				t.Errorf("%s prompt should include %q once", role, section)
 			}
