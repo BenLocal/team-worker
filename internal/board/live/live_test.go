@@ -23,6 +23,8 @@ type fakeSource struct {
 	ch          chan appserver.Event
 	sent        []string
 	interrupted int
+	// blockSend, when set, makes SendMessage hang until it is closed.
+	blockSend chan struct{}
 }
 
 func (f *fakeSource) Subscribe(_ string) (string, appserver.StatusSnapshot, <-chan appserver.Event, func(), bool) {
@@ -34,10 +36,18 @@ func (f *fakeSource) Subscribe(_ string) (string, appserver.StatusSnapshot, <-ch
 	return f.history, f.status, f.ch, func() {}, true
 }
 
-func (f *fakeSource) SendMessage(_ context.Context, _, _, text string) error {
+func (f *fakeSource) SendMessage(ctx context.Context, _, _, text string) error {
 	f.mu.Lock()
 	f.sent = append(f.sent, text)
+	block := f.blockSend
 	f.mu.Unlock()
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	return nil
 }
 
@@ -48,17 +58,15 @@ func (f *fakeSource) Interrupt(_ context.Context, _, _ string) error {
 	return nil
 }
 
-func TestLiveStreamAndControl(t *testing.T) {
-	src := &fakeSource{
-		history: "[app-server] started thread thr-1\n",
-		status:  appserver.StatusSnapshot{Alive: true, Activity: appserver.ActivityWaiting, ThreadID: "thr-1"},
-		ch:      make(chan appserver.Event, 8),
-	}
+// dialControl opens a control stream to src and returns it after the
+// initial status and history frames.
+func dialControl(t *testing.T, ctx context.Context, src *fakeSource) *websocket.Conn {
+	t.Helper()
 	h := newHandler(func(_ context.Context, team, agent string) (string, error) {
 		return team + "/" + agent, nil
 	}, src)
 	srv := httptest.NewServer(h)
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	// Issue a control ticket.
 	req, _ := http.NewRequest("POST", srv.URL+"/api/terminal/ticket", bytes.NewBufferString(`{"team":"demo","agent":"alice","control":true}`))
@@ -79,15 +87,13 @@ func TestLiveStreamAndControl(t *testing.T) {
 	}
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/terminal/ws?ticket=" + tick.Ticket
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Origin": []string{srv.URL}},
 	})
 	if err != nil {
 		t.Fatalf("websocket dial: %v", err)
 	}
-	defer conn.CloseNow()
+	t.Cleanup(func() { conn.CloseNow() })
 
 	// First two frames: status + history.
 	_, raw1, err := conn.Read(ctx)
@@ -104,6 +110,18 @@ func TestLiveStreamAndControl(t *testing.T) {
 	if !strings.Contains(string(raw2), `"type":"history"`) || !strings.Contains(string(raw2), `started thread thr-1`) {
 		t.Fatalf("unexpected history frame: %s", raw2)
 	}
+	return conn
+}
+
+func TestLiveStreamAndControl(t *testing.T) {
+	src := &fakeSource{
+		history: "[app-server] started thread thr-1\n",
+		status:  appserver.StatusSnapshot{Alive: true, Activity: appserver.ActivityWaiting, ThreadID: "thr-1"},
+		ch:      make(chan appserver.Event, 8),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn := dialControl(t, ctx, src)
 
 	// Push live output event.
 	src.ch <- appserver.Event{Type: "output", Data: "hello live"}
@@ -138,4 +156,36 @@ func TestLiveStreamAndControl(t *testing.T) {
 	if len(src.sent) != 1 || src.sent[0] != "please check" || src.interrupted != 1 {
 		t.Fatalf("control commands not received: sent=%v interrupted=%d", src.sent, src.interrupted)
 	}
+}
+
+// TestInterruptNotBlockedBySlowSend checks that a message send which hangs
+// does not stop the stream from reading and delivering an interrupt.
+func TestInterruptNotBlockedBySlowSend(t *testing.T) {
+	src := &fakeSource{
+		history:   "[app-server] started thread thr-1\n",
+		status:    appserver.StatusSnapshot{Alive: true, Activity: appserver.ActivityWorking, ThreadID: "thr-1"},
+		ch:        make(chan appserver.Event, 8),
+		blockSend: make(chan struct{}),
+	}
+	defer close(src.blockSend)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn := dialControl(t, ctx, src)
+	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"message","text":"slow"}`)); err != nil {
+		t.Fatalf("write message: %v", err)
+	}
+	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"interrupt"}`)); err != nil {
+		t.Fatalf("write interrupt: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		src.mu.Lock()
+		n := src.interrupted
+		src.mu.Unlock()
+		if n == 1 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("interrupt was not delivered while a message send was pending")
 }

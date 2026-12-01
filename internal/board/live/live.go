@@ -30,6 +30,8 @@ const (
 	ticketTTL    = 30 * time.Second
 	pingInterval = 20 * time.Second
 	idleTimeout  = 60 * time.Second
+	// controlQueue is how many browser messages may wait for delivery.
+	controlQueue = 8
 )
 
 // StreamSource provides live output streaming and turn control for running
@@ -263,7 +265,7 @@ func (t *terminals) relay(parent context.Context, conn *websocket.Conn, key stri
 
 	var lastRead atomic.Int64
 	lastRead.Store(time.Now().UnixNano())
-	errs := make(chan error, 3)
+	errs := make(chan error, 5)
 	var wg sync.WaitGroup
 	run := func(fn func() error) {
 		wg.Add(1)
@@ -316,6 +318,36 @@ func (t *terminals) relay(parent context.Context, conn *websocket.Conn, key stri
 		}
 	})
 
+	// Control commands run off the read loop so it keeps reading pongs and
+	// later commands; interrupts get their own queue so a slow message send
+	// cannot hold a Stop back.
+	messages := make(chan string, controlQueue)
+	interrupts := make(chan struct{}, 1)
+	run(func() error {
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case text := <-messages:
+				if err := t.src.SendMessage(ctx, key, "", text); err != nil {
+					_ = sendJSON(appserver.Event{Type: "error", Data: err.Error()})
+				}
+			}
+		}
+	})
+	run(func() error {
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-interrupts:
+				if err := t.src.Interrupt(ctx, key, ""); err != nil {
+					_ = sendJSON(appserver.Event{Type: "error", Data: err.Error()})
+				}
+			}
+		}
+	})
+
 	// Read control commands from browser.
 	run(func() error {
 		for {
@@ -343,12 +375,15 @@ func (t *terminals) relay(parent context.Context, conn *websocket.Conn, key stri
 				if text == "" {
 					continue
 				}
-				if err := t.src.SendMessage(ctx, key, "", text); err != nil {
-					_ = sendJSON(appserver.Event{Type: "error", Data: err.Error()})
+				select {
+				case messages <- text:
+				default:
+					_ = sendJSON(appserver.Event{Type: "error", Data: "too many pending messages; try again shortly"})
 				}
 			case "interrupt":
-				if err := t.src.Interrupt(ctx, key, ""); err != nil {
-					_ = sendJSON(appserver.Event{Type: "error", Data: err.Error()})
+				select {
+				case interrupts <- struct{}{}:
+				default: // an interrupt is already pending
 				}
 			}
 		}
