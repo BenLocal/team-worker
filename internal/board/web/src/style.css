@@ -283,8 +283,6 @@ main { height: 100vh; display: flex; flex-direction: column; min-width: 0; paddi
 .controlling .term-actions .control { background: var(--amber-soft); border-color: var(--amber); color: var(--amber); }
 .term-note { margin: 0; padding: 0 14px 8px; font-size: 12px; color: var(--green); }
 .term-note:empty, .term-error:empty { display: none; }
-/* ghostty-web focuses an absolutely positioned hidden textarea on mousedown;
-   without a positioned ancestor it sits at the page top and scrolls the page there. */
 .term-host { position: relative; flex: none; height: 380px; min-height: 380px; padding: 6px 8px; overflow: hidden;
   background: var(--term-bg); color: var(--term-fg); }
 /* A very wide agent window still scrolls sideways rather than being cut off. */

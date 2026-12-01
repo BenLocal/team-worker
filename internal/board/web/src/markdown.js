@@ -10,24 +10,27 @@ export function escapeHTML(str) {
 }
 
 function renderInline(raw) {
-  // Extract inline code spans first so their contents are not formatted.
-  const codeSpans = [];
-  let text = escapeHTML(raw).replace(/`([^`\n]+)`/g, (_, code) => {
-    const idx = codeSpans.length;
-    codeSpans.push(`<code class="conv-inline-code">${code}</code>`);
-    return `\x00CODE${idx}\x00`;
-  });
+  // Code spans and links become placeholders first, so the emphasis rules
+  // below never rewrite their contents (for example ** inside a URL).
+  const tokens = [];
+  const stash = (html) => `\x00T${tokens.push(html) - 1}\x00`;
+  let text = escapeHTML(raw).replace(/`([^`\n]+)`/g, (_, code) =>
+    stash(`<code class="conv-inline-code">${code}</code>`));
 
-  // Links: [label](https://...)
-  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  // Links: [label](https://...). A URL holding a code span is left as text.
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)\x00]+)\)/g, (_, label, url) =>
+    stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`));
   // Bold + italic, bold, strikethrough, italic
   text = text.replace(/\*\*\*([^*\n]+)\*\*\*/g, "<strong><em>$1</em></strong>");
   text = text.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
   text = text.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
   text = text.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>");
 
-  return text.replace(/\x00CODE(\d+)\x00/g, (_, idx) => codeSpans[Number(idx)]);
+  // A link label may hold a code span, so restore until none are left.
+  while (/\x00T\d+\x00/.test(text)) {
+    text = text.replace(/\x00T(\d+)\x00/g, (_, idx) => tokens[Number(idx)]);
+  }
+  return text;
 }
 
 function isTableSeparator(line) {

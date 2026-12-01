@@ -19,3 +19,13 @@ test("plain fence keeps working", () => {
   const html = renderMarkdown("```\nraw\n```");
   assert.match(html, /<pre class="conv-code"><code>raw<\/code><\/pre>/);
 });
+
+test("link URLs are not rewritten by code spans or emphasis", () => {
+  const bold = renderMarkdown("see [docs](https://x.example/a**b**c)");
+  assert.match(bold, /<a href="https:\/\/x\.example\/a\*\*b\*\*c"[^>]*>docs<\/a>/);
+  const code = renderMarkdown("see [click](https://x.example/`a`/foo)");
+  assert.doesNotMatch(code, /<a /);
+  assert.match(code, /<code class="conv-inline-code">a<\/code>/);
+  const label = renderMarkdown("see [`cfg`](https://x.example/cfg)");
+  assert.match(label, /<a href="https:\/\/x\.example\/cfg"[^>]*><code class="conv-inline-code">cfg<\/code><\/a>/);
+});

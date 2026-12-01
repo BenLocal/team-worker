@@ -89,6 +89,22 @@ func TestScreenIsReadByTheDaemon(t *testing.T) {
 	}
 }
 
+func TestTranscriptRejectsAnInvalidLimit(t *testing.T) {
+	srv, _, _, _ := subprocessAgent(t)
+	for _, limit := range []string{"abc", "-1"} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/teams/demo/agents/alice/transcript?limit="+limit, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("limit=%s: %d %s", limit, rec.Code, rec.Body)
+		}
+	}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/teams/demo/agents/alice/transcript?limit=5", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid limit: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestDeleteTeamStopsItsAgents(t *testing.T) {
 	srv, _, cmd, _ := subprocessAgent(t)
 	rec := httptest.NewRecorder()

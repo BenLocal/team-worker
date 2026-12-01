@@ -8,8 +8,6 @@ export default defineConfig({
     outDir: "../dist",
     emptyOutDir: true,
     target: "es2022",
-    // ghostty-web is one lazily loaded chunk with its WebAssembly inlined.
-    chunkSizeWarningLimit: 700,
   },
   server: {
     // `npm run dev` proxies the API to a running `team-worker board serve`.

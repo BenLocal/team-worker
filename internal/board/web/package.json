@@ -9,8 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@fontsource-variable/jetbrains-mono": "5.3.0",
-    "ghostty-web": "0.4.0"
+    "@fontsource-variable/jetbrains-mono": "5.3.0"
   },
   "devDependencies": {
     "vite": "8.3.5"

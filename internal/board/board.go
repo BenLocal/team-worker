@@ -134,8 +134,9 @@ func newHandler(c *client.Client, terminals http.Handler) http.Handler {
 		if limit <= 0 {
 			limit = 60
 		}
-		if limit > 200 {
-			limit = 200
+		// Same cap as the transcript store and the board's "Load more".
+		if limit > 1000 {
+			limit = 1000
 		}
 		out, err := c.AgentTranscript(r.Context(), r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("thread_id"), limit)
 		reply(w, out, err)

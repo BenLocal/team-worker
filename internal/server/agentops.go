@@ -145,7 +145,15 @@ func (s *Server) agentScreen(w http.ResponseWriter, r *http.Request) {
 func (s *Server) agentTranscript(w http.ResponseWriter, r *http.Request) {
 	team, name := r.PathValue("team"), r.PathValue("name")
 	threadID := r.URL.Query().Get("thread_id")
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	limit := 0
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "limit must be a non-negative integer")
+			return
+		}
+		limit = n
+	}
 	if s.transcripts == nil {
 		respond(w, map[string]any{"team": team, "agent": name, "sessions": []transcript.Session{}, "messages": []transcript.Message{}}, nil)
 		return
