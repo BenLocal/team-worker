@@ -186,13 +186,13 @@ func TestBuildPromptOptionalSectionsAndLiteralText(t *testing.T) {
 			t.Errorf("empty field still renders %q", absent)
 		}
 	}
-	if !strings.Contains(bare, "- Leader: lead\n\n## Waiting and background work\n") {
+	if !strings.Contains(bare, "- Leader: lead\n\n## Shared memory\n") {
 		t.Errorf("sections are not separated by one blank line:\n%s", bare)
 	}
 	// Instructions are data: template syntax and markup in them stay literal.
 	p := BuildPrompt(PromptParams{AgentName: "alice", Team: "demo", Leader: "lead",
 		TeamPrompt: "Use {{.Team}} & <tags>", Task: "Fix {{x}}"})
-	if !strings.Contains(p, "Use {{.Team}} & <tags>\n\n## Task\n\nFix {{x}}\n\n## Waiting and background work\n") {
+	if !strings.Contains(p, "Use {{.Team}} & <tags>\n\n## Task\n\nFix {{x}}\n\n## Shared memory\n") {
 		t.Errorf("instructions not kept literally:\n%s", p)
 	}
 }
