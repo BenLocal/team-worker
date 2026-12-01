@@ -3,8 +3,6 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,19 +22,18 @@ func presetsFor(client string) []string {
 	return names
 }
 
-func TestProfileWizardQuickFromPresetRunsDoctor(t *testing.T) {
+func TestProfileWizardQuickFromPreset(t *testing.T) {
 	h := newHarness(t)
-	providers := presetsFor("claude")
+	providers := presetsFor("codex")
 	if len(providers) == 0 {
-		t.Skip("no built-in preset for claude")
+		t.Fatal("no built-in preset for codex")
 	}
-	want, _, err := profile.Generate(profile.Config{}, providers[0], "claude", "")
+	want, _, err := profile.Generate(profile.Config{}, providers[0], "codex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// quick, claude, first preset, default name, no edits, no advanced,
-	// run doctor, no smoke test.
-	out, ok := h.runIn("1\nclaude\n1\n\nn\nn\ny\nn\n", "--json", "profile", "wizard")
+	// quick, codex, first preset, default name, no edits, no advanced, no smoke test.
+	out, ok := h.runIn("1\ncodex\n1\n\nn\nn\nn\n", "--json", "profile", "wizard")
 	if !ok {
 		t.Fatalf("wizard failed: %s", out)
 	}
@@ -46,12 +43,8 @@ func TestProfileWizardQuickFromPresetRunsDoctor(t *testing.T) {
 	}
 	var got profile.Profile
 	h.json(&got, "profile", "show", want)
-	if got.Agent != "claude" && profile.Basename(got.Command) != "claude" {
+	if got.Agent != "codex" && profile.Basename(got.Command) != "codex" {
 		t.Fatalf("saved profile: %+v", got)
-	}
-	data, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".claude.json"))
-	if err != nil || !strings.Contains(string(data), `"hasCompletedOnboarding": true`) {
-		t.Fatalf("doctor did not run: %v %s", err, data)
 	}
 }
 
@@ -79,24 +72,12 @@ func TestProfileWizardAdvancedCustom(t *testing.T) {
 
 func TestProfileWizardCancelsOnEndOfInput(t *testing.T) {
 	h := newHarness(t)
-	if out, ok := h.runIn("1\nclaude\n", "profile", "wizard"); ok {
+	if out, ok := h.runIn("1\ncodex\n", "profile", "wizard"); ok {
 		t.Fatalf("wizard succeeded without answers: %s", out)
 	}
 	var list map[string]profile.Profile
 	h.json(&list, "profile", "list")
 	if len(list) != 0 {
 		t.Fatalf("a cancelled wizard saved %v", list)
-	}
-}
-
-func TestProfileDoctorCommand(t *testing.T) {
-	h := newHarness(t)
-	var res profile.DoctorResult
-	h.json(&res, "profile", "doctor", "claude")
-	if !res.Created || res.Path != filepath.Join(os.Getenv("HOME"), ".claude.json") {
-		t.Fatalf("%+v", res)
-	}
-	if out, ok := h.run("--json", "profile", "doctor", "codex"); ok || !strings.Contains(out, "Unsupported") {
-		t.Fatalf("codex accepted: %s", out)
 	}
 }

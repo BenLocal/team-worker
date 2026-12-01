@@ -11,8 +11,8 @@ import (
 
 func TestResolveOrder(t *testing.T) {
 	t.Setenv(defaultProfileEnv, "")
-	one := Config{Profiles: map[string]Profile{"only": {Agent: "claude"}}}
-	two := Config{Profiles: map[string]Profile{"a": {Agent: "claude"}, "b": {Agent: "codex"}}}
+	one := Config{Profiles: map[string]Profile{"only": {Agent: "codex"}}}
+	two := Config{Profiles: map[string]Profile{"a": {Agent: "codex"}, "b": {Agent: "codex"}}}
 	cases := []struct {
 		name     string
 		cfg      Config
@@ -49,7 +49,7 @@ func TestResolveOrder(t *testing.T) {
 }
 
 func TestApplyEnvAndCommand(t *testing.T) {
-	p := Profile{Agent: "claude", Model: "sonnet", BaseURL: "https://gw.example/anthropic", APIKeyEnv: "SRC_KEY",
+	p := Profile{Agent: "codex", Model: "gpt-5", BaseURL: "https://gw.example/v1", APIKeyEnv: "SRC_KEY",
 		Env: map[string]string{"STATIC": "1"}, EnvMap: map[string]string{"COPY": "SRC_COPY", "EMPTY": "SRC_EMPTY"},
 		Args: []string{"--verbose"}}
 	caller := map[string]string{"SRC_KEY": "secret", "SRC_COPY": "x", "SRC_EMPTY": ""}
@@ -57,11 +57,11 @@ func TestApplyEnvAndCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"claude", "--model", "sonnet", "--verbose"}; !slices.Equal(got.Command, want) {
+	if want := []string{"codex", "--model", "gpt-5", "--verbose"}; !slices.Equal(got.Command, want) {
 		t.Errorf("command = %v, want %v", got.Command, want)
 	}
-	want := map[string]string{"STATIC": "1", "COPY": "${SRC_COPY}", "ANTHROPIC_BASE_URL": "https://gw.example/anthropic",
-		"ANTHROPIC_AUTH_TOKEN": "${SRC_KEY}"}
+	want := map[string]string{"STATIC": "1", "COPY": "${SRC_COPY}", "OPENAI_BASE_URL": "https://gw.example/v1",
+		"OPENAI_API_KEY": "${SRC_KEY}"}
 	if len(got.Env) != len(want) {
 		t.Fatalf("env = %v, want %v", got.Env, want)
 	}
@@ -95,13 +95,13 @@ func TestApplyModelFlagRules(t *testing.T) {
 		want    []string
 	}{
 		{[]string{"codex"}, []string{"codex", "--model", "m"}},
-		{[]string{"/usr/local/bin/Kimi"}, []string{"/usr/local/bin/Kimi", "--model", "m"}},
-		{[]string{"claude", "-m", "x"}, []string{"claude", "-m", "x"}},
-		{[]string{"claude", "--model", "x"}, []string{"claude", "--model", "x"}},
+		{[]string{"/usr/local/bin/Codex"}, []string{"/usr/local/bin/Codex", "--model", "m"}},
+		{[]string{"codex", "-m", "x"}, []string{"codex", "-m", "x"}},
+		{[]string{"codex", "--model", "x"}, []string{"codex", "--model", "x"}},
 		{[]string{"aider"}, []string{"aider"}},
 	}
 	for _, tc := range cases {
-		got, err := Apply(Profile{Agent: "claude", Model: "m"}, tc.command, nil)
+		got, err := Apply(Profile{Agent: "codex", Model: "m"}, tc.command, nil)
 		if err != nil || !slices.Equal(got.Command, tc.want) {
 			t.Errorf("%v: got %v, %v; want %v", tc.command, got.Command, err, tc.want)
 		}
@@ -109,47 +109,42 @@ func TestApplyModelFlagRules(t *testing.T) {
 	if _, err := Apply(Profile{}, nil, nil); err == nil {
 		t.Error("a profile without agent or command must fail")
 	}
-	got, _ := Apply(Profile{Command: []string{"kimi", "--config-file", "c.toml"}, Agent: "claude"}, nil, nil)
-	if got.Agent != "kimi" || got.Command[0] != "kimi" {
+	got, _ := Apply(Profile{Command: []string{"aider", "--config", "c.toml"}, Agent: "codex"}, nil, nil)
+	if got.Agent != "aider" || got.Command[0] != "aider" {
 		t.Errorf("profile command should win over agent: %+v", got)
 	}
 }
 
 func TestGenerateFromPreset(t *testing.T) {
 	cfg := Config{Profiles: map[string]Profile{}, Presets: map[string]Preset{}}
-	name, p, err := Generate(cfg, "gemini-vertex", "gemini", "")
+	name, p, err := Generate(cfg, "openrouter", "codex-cli", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if name != "gemini-gemini-vertex" || p.Agent != "gemini" || p.Model != "gemini-2.5-flash" ||
-		p.Env["GOOGLE_GENAI_USE_VERTEXAI"] != "true" || p.Description == "" {
+	if name != "codex-openrouter" || p.Agent != "codex" || p.Model != "openai/gpt-5.4" ||
+		p.APIKeyEnv != "OPENROUTER_API_KEY" || p.BaseURL != "https://openrouter.ai/api/v1" || p.Description == "" {
 		t.Errorf("generated %s = %+v", name, p)
 	}
-	name, p, err = Generate(cfg, "deepseek", "claude-code", "ds")
-	if err != nil || name != "ds" || p.APIKeyEnv != "DEEPSEEK_API_KEY" || p.BaseURL != "https://api.deepseek.com/anthropic" ||
-		p.Env["ANTHROPIC_MODEL"] != "DeepSeek-V3.2" {
-		t.Errorf("deepseek: %s %+v %v", name, p, err)
-	}
-	if _, _, err := Generate(cfg, "deepseek", "codex", ""); err == nil {
+	if _, _, err := Generate(cfg, "openrouter", "claude", ""); err == nil {
 		t.Error("a missing client override must fail")
 	}
 	// Editing a generated profile must not change the built-in catalog.
-	p.Env["ANTHROPIC_MODEL"] = "changed"
-	if Builtin()["deepseek"].ClientOverrides["claude"].Env["ANTHROPIC_MODEL"] != "DeepSeek-V3.2" {
+	p.Model = "changed"
+	if Builtin()["openrouter"].ClientOverrides["codex"].Model != "openai/gpt-5.4" {
 		t.Error("built-in preset was modified")
 	}
-	if len(Builtin()) != 13 {
-		t.Errorf("built-in presets = %d, want 13", len(Builtin()))
+	if len(Builtin()) != 2 {
+		t.Errorf("built-in presets = %d, want 2", len(Builtin()))
 	}
 }
 
 func TestLocalPresetOverridesBuiltin(t *testing.T) {
-	cfg := Config{Presets: map[string]Preset{"deepseek": {Description: "mine"}}}
-	l, err := Find(cfg, "deepseek")
+	cfg := Config{Presets: map[string]Preset{"openrouter": {Description: "mine"}}}
+	l, err := Find(cfg, "openrouter")
 	if err != nil || l.Source != SourceLocal || l.Preset.Description != "mine" {
 		t.Errorf("find = %+v, %v", l, err)
 	}
-	if e := Editable(Config{}, "openrouter"); len(e.ClientOverrides) != 3 {
+	if e := Editable(Config{}, "openrouter"); len(e.ClientOverrides) != 1 {
 		t.Errorf("editable copy of a built-in = %+v", e)
 	}
 }
@@ -163,7 +158,7 @@ func TestSaveKeepsOtherKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Profiles["p"] = Profile{Agent: "claude"}
+	cfg.Profiles["p"] = Profile{Agent: "codex"}
 	cfg.DefaultProfile = "p"
 	if err := Save(path, cfg); err != nil {
 		t.Fatal(err)
@@ -184,7 +179,7 @@ func TestSaveKeepsOtherKeys(t *testing.T) {
 		}
 	}
 	again, err := Load(path)
-	if err != nil || again.DefaultProfile != "p" || again.Profiles["p"].Agent != "claude" {
+	if err != nil || again.DefaultProfile != "p" || again.Profiles["p"].Agent != "codex" {
 		t.Errorf("round trip = %+v, %v", again, err)
 	}
 	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {

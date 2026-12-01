@@ -15,20 +15,20 @@ func TestPresetListAndGenerateProfile(t *testing.T) {
 		Source string `json:"source"`
 	}
 	h.json(&list, "preset", "list")
-	if len(list) != 13 || list["deepseek"].Source != "builtin" {
+	if len(list) != 2 || list["openrouter"].Source != "builtin" {
 		t.Fatalf("preset list = %v", list)
 	}
 	var saved map[string]string
-	h.json(&saved, "preset", "generate-profile", "deepseek", "claude-code")
-	if saved["status"] != "saved" || saved["profile"] != "claude-deepseek" || saved["client"] != "claude" {
+	h.json(&saved, "preset", "generate-profile", "openrouter", "codex-cli")
+	if saved["status"] != "saved" || saved["profile"] != "codex-openrouter" || saved["client"] != "codex" {
 		t.Fatalf("generate-profile = %v", saved)
 	}
 	var shown map[string]any
-	h.json(&shown, "profile", "show", "claude-deepseek")
-	if shown["api_key_env"] != "DEEPSEEK_API_KEY" || shown["base_url"] != "https://api.deepseek.com/anthropic" {
+	h.json(&shown, "profile", "show", "codex-openrouter")
+	if shown["api_key_env"] != "OPENROUTER_API_KEY" || shown["base_url"] != "https://openrouter.ai/api/v1" {
 		t.Fatalf("profile show = %v", shown)
 	}
-	out, ok := h.run("--json", "preset", "generate-profile", "deepseek", "claude")
+	out, ok := h.run("--json", "preset", "generate-profile", "openrouter", "codex")
 	if ok || !strings.Contains(out, `"error"`) || !strings.Contains(out, "--force") {
 		t.Fatalf("regenerating without --force: ok=%v %s", ok, out)
 	}
@@ -36,12 +36,12 @@ func TestPresetListAndGenerateProfile(t *testing.T) {
 		Generated []string `json:"generated"`
 		Skipped   []string `json:"skipped"`
 	}
-	h.json(&boot, "preset", "bootstrap", "openrouter")
-	if !slices.Equal(boot.Generated, []string{"claude-openrouter", "codex-openrouter", "gemini-openrouter"}) || len(boot.Skipped) != 0 {
+	h.json(&boot, "preset", "bootstrap", "openai-official")
+	if !slices.Equal(boot.Generated, []string{"codex-openai-official"}) || len(boot.Skipped) != 0 {
 		t.Fatalf("bootstrap = %+v", boot)
 	}
-	h.json(&boot, "preset", "bootstrap", "openrouter", "--client", "codex")
-	if len(boot.Generated) != 0 || !slices.Equal(boot.Skipped, []string{"codex-openrouter"}) {
+	h.json(&boot, "preset", "bootstrap", "openai-official", "--client", "codex")
+	if len(boot.Generated) != 0 || !slices.Equal(boot.Skipped, []string{"codex-openai-official"}) {
 		t.Fatalf("second bootstrap = %+v", boot)
 	}
 }
@@ -65,11 +65,11 @@ func TestPresetEditing(t *testing.T) {
 		t.Fatalf("preset show = %+v", shown)
 	}
 	h.json(&res, "preset", "copy", "gw", "gw2")
-	if out, ok := h.run("--json", "preset", "copy", "gw", "deepseek"); ok || !strings.Contains(out, "already exists") {
+	if out, ok := h.run("--json", "preset", "copy", "gw", "openrouter"); ok || !strings.Contains(out, "already exists") {
 		t.Fatalf("copy onto a built-in name: %s", out)
 	}
 	h.json(&res, "preset", "remove-client", "gw2", "codex")
-	if out, ok := h.run("--json", "preset", "remove", "deepseek"); ok || !strings.Contains(out, `"error"`) {
+	if out, ok := h.run("--json", "preset", "remove", "openrouter"); ok || !strings.Contains(out, `"error"`) {
 		t.Fatalf("removing a built-in must fail: %s", out)
 	}
 	h.json(&res, "preset", "remove", "gw")
@@ -125,7 +125,7 @@ func TestSpawnImplicitProfileAndExplicitCommand(t *testing.T) {
 	if !slices.Equal(dry.Command, []string{"true"}) || hasOrigin(dry, "FROM_PROFILE", "profile only") {
 		t.Fatalf("an explicit command must skip the implicit profile: %+v", dry)
 	}
-	h.json(&res, "profile", "set", "second", "--agent", "claude")
+	h.json(&res, "profile", "set", "second", "--agent", "codex")
 	out, ok := h.run("--json", "spawn", "subprocess", "--team", "demo", "-n", "alice", "--dry-run")
 	if ok || !strings.Contains(out, "Multiple profiles") {
 		t.Fatalf("several profiles without a default: ok=%v %s", ok, out)
@@ -167,10 +167,10 @@ func TestProfileTestRunsTheCommand(t *testing.T) {
 
 func TestSplitWords(t *testing.T) {
 	cases := map[string][]string{
-		`kimi --config-file ~/.kimi/config.toml`: {"kimi", "--config-file", "~/.kimi/config.toml"},
-		`sh -c 'echo "a b"'`:                     {"sh", "-c", `echo "a b"`},
-		`a "b \"c\"" d\ e`:                       {"a", `b "c"`, "d e"},
-		`  `:                                     nil,
+		`codex --profile ~/work.toml`: {"codex", "--profile", "~/work.toml"},
+		`sh -c 'echo "a b"'`:          {"sh", "-c", `echo "a b"`},
+		`a "b \"c\"" d\ e`:            {"a", `b "c"`, "d e"},
+		`  `:                          nil,
 	}
 	for in, want := range cases {
 		got, err := splitWords(in)

@@ -279,34 +279,18 @@ func Basename(command []string) string {
 	return strings.ToLower(filepath.Base(command[0]))
 }
 
-var modelFlagAgents = map[string]bool{
-	"claude": true, "claude-code": true, "codex": true, "codex-cli": true, "gemini": true, "kimi": true, "pi": true,
-}
+var modelFlagAgents = map[string]bool{"codex": true, "codex-cli": true}
 
 func baseURLEnv(agent string) string {
-	switch agent {
-	case "claude", "claude-code":
-		return "ANTHROPIC_BASE_URL"
-	case "codex", "codex-cli":
+	if agent == "codex" || agent == "codex-cli" {
 		return "OPENAI_BASE_URL"
-	case "gemini":
-		return "GOOGLE_GEMINI_BASE_URL"
-	case "kimi":
-		return "KIMI_BASE_URL"
 	}
 	return ""
 }
 
 func apiKeyEnv(agent string) string {
-	switch agent {
-	case "claude", "claude-code":
-		return "ANTHROPIC_AUTH_TOKEN"
-	case "codex", "codex-cli":
+	if agent == "codex" || agent == "codex-cli" {
 		return "OPENAI_API_KEY"
-	case "gemini":
-		return "GEMINI_API_KEY"
-	case "kimi":
-		return "KIMI_API_KEY"
 	}
 	return ""
 }

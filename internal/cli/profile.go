@@ -21,9 +21,9 @@ type profileFlags struct {
 
 func (f *profileFlags) register(cmd *cobra.Command) {
 	fl := cmd.Flags()
-	fl.StringVar(&f.agent, "agent", "", "Default agent CLI name (claude/codex/gemini/kimi/…)")
+	fl.StringVar(&f.agent, "agent", "", "Default agent CLI name (e.g. codex)")
 	fl.StringVar(&f.description, "description", "", "Description")
-	fl.StringVar(&f.command, "command", "", "Exact command string, split like a shell (e.g. 'kimi --config-file ~/.kimi/config.toml')")
+	fl.StringVar(&f.command, "command", "", "Exact command string, split like a shell (e.g. 'codex --profile work')")
 	fl.StringVar(&f.model, "model", "", "Default model, passed as --model when the command has none")
 	fl.StringVar(&f.baseURL, "base-url", "", "Provider base URL")
 	fl.StringVar(&f.baseURLEnv, "base-url-env", "", "Variable receiving the base URL (default: the agent's usual one)")
@@ -540,27 +540,7 @@ func (a *app) profileCmd() *cobra.Command {
 			})
 			return nil
 		},
-	}, test, a.profileWizardCmd(), &cobra.Command{
-		Use: "doctor CLIENT", Short: "Repair a client's local state on the daemon's machine (supported: claude)",
-		Long: "doctor claude sets hasCompletedOnboarding in ~/.claude.json on the daemon's machine, so\n" +
-			"Claude Code pointed at another endpoint starts without its first-run screens. Other keys\n" +
-			"of the file are kept; a file that is not valid JSON is left alone and reported.",
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			res, err := a.client().ProfileDoctor(cmd.Context(), args[0])
-			if err != nil {
-				return a.fail(err)
-			}
-			a.emit(res, func(w io.Writer) {
-				action := "Updated"
-				if res.Created {
-					action = "Created"
-				}
-				fmt.Fprintf(w, "OK %s Claude state at '%s' with hasCompletedOnboarding=true\n", action, res.Path)
-			})
-			return nil
-		},
-	})
+	}, test, a.profileWizardCmd())
 	return cmd
 }
 

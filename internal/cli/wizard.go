@@ -139,8 +139,7 @@ func (a *app) profileWizardCmd() *cobra.Command {
 		Use:   "wizard",
 		Short: "Create a profile interactively from a preset or by hand",
 		Long: "Asks for a client, a preset (or a custom endpoint), a name and the settings to change, shows\n" +
-			"the result and saves it on the daemon. It can then run `profile doctor claude` and\n" +
-			"`profile test`. Menus take a number; Enter keeps the value in brackets; `-` clears a list.",
+			"the result and saves it on the daemon. It can then run `profile test`. Menus take a number; Enter keeps the value in brackets; `-` clears a list.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			err := a.profileWizard(cmd)
@@ -270,24 +269,6 @@ func (a *app) profileWizard(cmd *cobra.Command) error {
 	fmt.Fprintf(q.w, "OK Saved profile '%s'\n", name)
 	result := map[string]any{"status": "saved", "profile": name}
 
-	agentName := profile.NormalizeClient(p.Agent)
-	if agentName == "" {
-		agentName = profile.NormalizeClient(profile.Basename(p.Command))
-	}
-	if agentName == "claude" {
-		ok, err := q.confirm("Run `profile doctor claude` now to skip Claude Code's first-run screens?", true)
-		if err != nil {
-			return err
-		}
-		if ok {
-			res, err := a.client().ProfileDoctor(cmd.Context(), "claude")
-			if err != nil {
-				return a.fail(err)
-			}
-			fmt.Fprintf(q.w, "OK Updated %s with hasCompletedOnboarding=true\n", res.Path)
-			result["doctor"] = res
-		}
-	}
 	test, err := q.confirm("Run a smoke test for this profile now?", false)
 	if err != nil {
 		return err
