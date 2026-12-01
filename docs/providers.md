@@ -2,7 +2,7 @@
 
 > Docker 镜像里给 Magpie 配置模型供应商、路由分组和各 Agent 默认模型的文件：字段、导入时机、常见做法和注意事项。
 
-`providers.yaml` 告诉容器里的 Magpie：有哪些模型供应商（地址、Key、可用模型）、哪些模型组成一个自动切换的分组，以及 Claude Code、Codex、dsh 默认用哪个模型。容器每次启动时，入口脚本执行 `team-worker-ops magpie <文件>` 把它导入 Magpie；成员的请求都经 Magpie 网关转发给这些供应商。
+`providers.yaml` 告诉容器里的 Magpie：有哪些模型供应商（地址、Key、可用模型）、哪些模型组成一个自动切换的分组，以及 Codex 默认用哪个模型。容器每次启动时，入口脚本执行 `team-worker-ops magpie <文件>` 把它导入 Magpie；成员的请求都经 Magpie 网关转发给这些供应商。
 
 ## 文件放在哪
 
@@ -43,19 +43,14 @@ groups:
       - backup/deepseek-v4.1-flash
     routing: order
 
-claude:
-  model: group/main-first
-  effort: high
-
-# 不写 codex 时，Codex 沿用 claude.model
 codex:
-  model: backup/qwen3.6-flash
+  model: group/main-first
   effort: medium
 ```
 
 ## 字段说明
 
-顶层只允许 `providers`、`groups`、`claude`、`codex` 四项，写了别的字段整个文件校验失败。
+顶层只允许 `providers`、`groups`、`codex` 三项，写了别的字段整个文件校验失败（旧文件里的 `claude` 段例外，见下文）。
 
 ### providers：供应商列表
 
@@ -65,7 +60,7 @@ codex:
 | `api` | 否 | 接口类型：`openai`（默认，OpenAI 兼容的 chat 接口）、`anthropic`、`responses`、`gemini`。每个供应商只能写一种 |
 | `url` / `url_env` | 二选一 | `api` 对应的接口地址，或存放地址的环境变量名。必须是 `http(s)://` 地址，不能带用户名密码 |
 | `urls` | 否 | 同一个供应商的其他接口地址，按接口类型写：`{openai: <地址>, anthropic: <地址>}`。不能再写 `api` 那一种，规则同 `url` |
-| `model_api` | 否 | 这个供应商的所有模型实际走哪种接口：`openai`、`anthropic`、`responses`、`gemini`，必须是 `api` 或 `urls` 里有地址的那种。不写时由 Magpie 自己挑（Claude Code 通常走 `anthropic`）。见下文“指定模型走哪种接口”|
+| `model_api` | 否 | 这个供应商的所有模型实际走哪种接口：`openai`、`anthropic`、`responses`、`gemini`，必须是 `api` 或 `urls` 里有地址的那种。不写时由 Magpie 按调用方自己挑。见下文“指定模型走哪种接口”|
 | `key` / `key_env` | 最多一个 | API Key，或存放 Key 的环境变量名。都不写或 `key: ""` 表示不需要认证 |
 | `key_required` | 否 | `true` 表示这个供应商必须有 Key；Key 为空时 Magpie 先存一个占位值，并让带 keepalive 的 Leader 等 Key 配好再启动（见下文） |
 | `models` | 是 | 开放给 Agent 的模型列表，至少一个；模型名里不能有逗号 |
@@ -110,7 +105,7 @@ Magpie 还支持 `drain`、`cheap`、`expiring` 等路由方式，但 `team-work
 1. **校验整个文件**。有任何错误就什么都不改，并让启动失败（容器会按重启策略重试）。为了不泄露 Key，格式错误只报"检查格式、模型和环境变量"，不回显文件内容。
 2. **逐个配置供应商**：Magpie 里没有的用 `magpie provider add` 新建；已有的用 `magpie provider set` 更新**文件里写到的字段**（`api` 和 `urls` 对应的地址、Key、模型列表），其他设置保持不变。随后把各供应商的 `model_api` 写进 Magpie 的 `settings.json`（`modelAPIs`）：文件里列出的供应商以文件为准，删掉 `model_api` 也会删掉 Magpie 里这个供应商的设置；文件里没有的供应商不动。
 3. **逐个配置分组**：`magpie group add`，同名分组会被整体替换。
-4. **设置模型**：Claude Code 设为 `claude.model`，dsh 跟它一致；Codex 设为 `codex.model` 或沿用前者。模型设置失败（比如供应商在 Magpie 面板里被停用）只打 warning，Agent 保持原来的模型，不会让容器反复重启。
+4. **设置模型**：Codex 设为 `codex.model`，没写时保持原来的模型。模型设置失败（比如供应商在 Magpie 面板里被停用）只打 warning，Agent 保持原来的模型，不会让容器反复重启。
 
 改完文件后不必重启容器，在容器里手动执行一次即可生效（以 node 用户执行，否则写出的配置文件属主会变成 root）：
 
@@ -122,7 +117,7 @@ docker exec -u node <容器名> team-worker-ops magpie /etc/team-worker/provider
 
 ## 常见做法
 
-**主力 + 备用自动切换**：把主力和备用的模型放进一个 `routing: order` 的分组，再把 `claude.model` 设为这个分组，见上面的例子。用 `magpie usage --csv --last 10m` 可以看每个请求实际由哪个供应商回答（`requested_model` 与 `provider` 列）。
+**主力 + 备用自动切换**：把主力和备用的模型放进一个 `routing: order` 的分组，再把 `codex.model` 设为这个分组，见上面的例子。用 `magpie usage --csv --last 10m` 可以看每个请求实际由哪个供应商回答（`requested_model` 与 `provider` 列）。
 
 **测试一个供应商**：
 
@@ -131,13 +126,13 @@ docker exec -u node <容器名> magpie provider test <id>     # 逐个接口发�
 docker exec -u node <容器名> magpie provider <id>          # 看地址、Key（打码）和模型
 ```
 
-`provider test` 用 Magpie 自带的测试模型；那个模型不在你的账号里时会报 400，并不代表供应商不能用，可以改用 `claude -p "回复 OK" --model <id>/<模型>` 实际调用一次确认。
+`provider test` 用 Magpie 自带的测试模型；那个模型不在你的账号里时会报 400，并不代表供应商不能用，可以改用 `codex exec --skip-git-repo-check --model <id>/<模型> "回复 OK"` 实际调用一次确认。
 
 **删除供应商**：从文件里删掉不会删除 Magpie 里已有的供应商，还要执行 `magpie provider rm <id>`。删之前确认没有 Agent 或分组在用它的模型（`magpie agents`、`magpie group <id>`）。
 
 **一个供应商同时提供多种接口**：主接口写在 `api` / `url`，其他接口写在 `urls`，导入时一起设进 Magpie。以前在 Magpie 里用 `magpie provider set <id> url=…` 补设、文件里没写的地址，导入时仍会保留；写进 `urls` 后由文件统一管理。
 
-**指定模型走哪种接口**：供应商有多种接口时，Magpie 默认按调用方挑，Claude Code 的请求走 Anthropic 接口并原样转发。有些厂商的 Anthropic 兼容接口不认 Claude Code 的新内容块（比如延迟加载工具时插入的 `tool_addition`），整个请求返回一句笼统的 400。这时用 `model_api` 让它改走别的接口，比如 OpenAI 兼容的 chat 接口：Magpie 走 chat 接口时会重新组装消息，丢掉这些块。
+**指定模型走哪种接口**：供应商有多种接口时，Magpie 默认按调用方挑接口并原样转发。有些厂商的某种兼容接口不认新的请求内容，整个请求返回一句笼统的 400。这时用 `model_api` 让它改走别的接口，比如 OpenAI 兼容的 chat 接口：Magpie 走 chat 接口时会重新组装消息。
 
 ```yaml
 providers:
@@ -160,4 +155,4 @@ providers:
 
 - 文件里的 Key 是明文。整个配置目录只给部署主机上需要的人读，不要贴到聊天、任务或代码里；能用环境变量时优先用 `key_env`。
 - 在 Magpie 面板里改的、文件里也写了的字段，下次启动会被文件覆盖；只想在面板里改的设置，就不要写进文件。
-- 在 Magpie 面板停用某个供应商之前，先把 `claude.model` / `codex.model` / 分组里引用它的模型改掉，否则每次启动都会打 warning。
+- 在 Magpie 面板停用某个供应商之前，先把 `codex.model` 和分组里引用它的模型改掉，否则每次启动都会打 warning。

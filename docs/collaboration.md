@@ -92,7 +92,7 @@ team-worker request auto my-team on --include-human=false   # 恢复默认：--h
 
 `--include-human=true`（看板上的「Also review human-only requests」）让 AI 也审 `--human` 的请示，但只能批准或上报，不能拒绝或答复：提示词会告诉模型这条请示是请示人标给人决定的，除非符合上报条件，否则批准；模型给出拒绝或答复时 daemon 不采纳，请示保持 pending，`autoNote` 记为 `AI may only approve or escalate a human-only request; it answered <decision>: <理由>`。删除无法恢复的数据、改凭据等符合上报条件的情况照样上报。AI 批准后，请示人收到的 `decision_result` 会写明这是一条标给人决定、由 AI 批准的请示，操作员仍可覆盖；操作员照常可以用 `Override` 或 `request decide` 改判。这个选项和模型、窗口一样，开关时不带就沿用之前的设置；打开时查看输出里带 `human-only requests too`。关掉后，还没审到的 `--human` 请示不再交给 AI，已经在审的那条也不会被 AI 决定。
 
-审核命令默认是 `claude -p --tools "" --no-session-persistence`：不给模型任何工具（审核只需要读提示词，避免团队消息里的文字诱导它读本机文件），也不保存会话。可以用 daemon 的环境变量 `TEAM_WORKER_AUTO_REVIEW_COMMAND` 换成别的命令（按空格切分，不经过 shell）；设了模型时在末尾追加 `--model <模型名>`。提示词从 stdin 传入，包含团队说明、请示内容、最近 30 条团队消息和未完成的任务；单次最长 5 分钟。提示词要求模型尽量自己决定（2026-11-07 起）：只有会删除或覆盖无法恢复的真实数据（删除、清空、重刷）、改凭据或密钥、花钱、影响团队以外的人或系统（发布、部署到生产、联系外部人员），或团队说明要求由人决定时才上报；团队说明没提到的日常工作（改代码、测试、构建、选方案、排顺序）也由它决定，信息不足不是上报理由，此时采用请示人的推荐项或最容易回退的选项，并在 `reply` 里写明假设。模型最后输出一个 JSON 对象：`{"decision":"approve|reject|answer|escalate","choice":"A","reply":"...","reason":"..."}`，daemon 取输出里最后一个带 `decision` 的 JSON 对象。
+审核命令默认是 `codex --no-daemon exec --sandbox read-only --skip-git-repo-check --ephemeral`：在只读沙箱里运行（审核只需要读提示词，避免团队消息里的文字诱导它改动本机文件），也不保存会话。可以用 daemon 的环境变量 `TEAM_WORKER_AUTO_REVIEW_COMMAND` 换成别的命令（按空格切分，不经过 shell）；设了模型时在末尾追加 `--model <模型名>`。提示词从 stdin 传入，包含团队说明、请示内容、最近 30 条团队消息和未完成的任务；单次最长 5 分钟。提示词要求模型尽量自己决定（2026-11-07 起）：只有会删除或覆盖无法恢复的真实数据（删除、清空、重刷）、改凭据或密钥、花钱、影响团队以外的人或系统（发布、部署到生产、联系外部人员），或团队说明要求由人决定时才上报；团队说明没提到的日常工作（改代码、测试、构建、选方案、排顺序）也由它决定，信息不足不是上报理由，此时采用请示人的推荐项或最容易回退的选项，并在 `reply` 里写明假设。模型最后输出一个 JSON 对象：`{"decision":"approve|reject|answer|escalate","choice":"A","reply":"...","reason":"..."}`，daemon 取输出里最后一个带 `decision` 的 JSON 对象。
 
 ## 用量与预算
 
@@ -110,7 +110,7 @@ team-worker cost budget my-team 20 --enforce
 team-worker cost sync my-team
 ```
 
-用量有两个来源。`cost report` 是手动上报，可以带费用；Agent 的首条提示词会提醒它把知道的费用报上来。另外，Agent 退出时会自动读取它的原生会话文件记录 token 用量，`cost sync` 可以随时手动触发：Claude Code 读 `~/.claude/projects/*/<会话ID>.jsonl`（缓存读写计入输入 token，同一条消息只计一次），Codex 读 `~/.codex/sessions/` 下的 rollout 文件（取最后一次累计值）。自动记录只有 token、没有费用，因为不维护价格表；同一会话再次读取时覆盖之前的记录。其他 CLI 暂不支持自动读取。
+用量有两个来源。`cost report` 是手动上报，可以带费用；Agent 的首条提示词会提醒它把知道的费用报上来。另外，Agent 退出时会自动读取它的原生会话文件记录 token 用量，`cost sync` 可以随时手动触发：读 Codex 在 `~/.codex/sessions/` 下的 rollout 文件（取最后一次累计值）。自动记录只有 token、没有费用，因为不维护价格表；同一会话再次读取时覆盖之前的记录。其他 CLI 暂不支持自动读取。
 
 花费第一次达到预算时，leader 收到一条来自 `team-worker` 的消息，之后不再重复，直到重新设置预算。默认只提醒、不阻止；加 `--enforce` 后，预算用完时把任务改为 `in_progress` 会被服务端拒绝，`spawn` 也不再启动新 Agent，已在进行的任务仍可完成。`cost show --json` 的格式与 ClawTeam 一致（`budget_cents` 保持下划线），另外增加 `budgetEnforce` 和按成员的 token 汇总 `byAgentTokens`。
 

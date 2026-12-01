@@ -25,7 +25,7 @@ team-worker memory rollback demo worker MEMORY.md '<历史版本>' --base-hash '
 
 ## 加载与状态
 
-启动和恢复都重新提供个人上下文，使用绝对路径引用资料，不往项目目录复制个人规则。Claude Code 和 Pi 通过会话恢复、压缩及工具和轮次钩子检查更新；Codex 默认关闭 hooks，主要通过启动和恢复加载，需要运行中更新时可手动执行下方 context 命令，或配置已有的 hooks 适配能力。
+启动和恢复都重新提供个人上下文，使用绝对路径引用资料，不往项目目录复制个人规则。Codex 主要通过启动和恢复加载；需要运行中更新时可手动执行下方 context 命令，subprocess 后端也可以开启 Codex 的 hooks 适配（见 [agents.md](agents.md)）。
 
 ```bash
 team-worker memory context demo worker
@@ -41,7 +41,7 @@ team-worker memory ack demo worker --run-id '<当前运行标识>' --hashes '<�
 
 ## 复盘
 
-复盘从已关联的精确会话、每日记录、专题文档及该成员的任务结果报告收集证据，只使用人类与助手消息，不把工具结果直接提升为规则。支持 Claude Code、Codex、Pi 的 JSONL 会话。历史会话引用随资料保留，但原始会话文件仍由执行器管理，移动或删除它们后不能再从这些文件收集证据。
+复盘从已关联的精确会话、每日记录、专题文档及该成员的任务结果报告收集证据，只使用人类与助手消息，不把工具结果直接提升为规则。支持 Codex 的 JSONL 会话。历史会话引用随资料保留，但原始会话文件仍由执行器管理，移动或删除它们后不能再从这些文件收集证据。
 
 输入有大小预算，只保留最近的会话消息；同一输入已处理过时跳过模型调用。配置允许的目标文档以当前内容和哈希传给独立批处理执行器，执行器输出候选 JSON，再由文件模块校验和应用。任务结果报告标明为成员自述，任务归属在多个用户间有歧义时跳过。模型和凭据沿用配置的运行 profile，daemon 不增加 LLM API 客户端。
 
@@ -75,7 +75,7 @@ team-worker memory reflect-discard demo worker '<候选版本>'
 
 `autoApply` 默认关闭。启用后，候选修改只在成员已停止、keepalive 不会继续启动时应用，与该成员的启动过程互斥。运行中的成员保留候选，停止后再应用。超过 1 KiB 的文档若被删掉一半以上，自动应用会保留候选供手工检查。应用前检查全部基础哈希；冲突保留候选及当前正文。多文件应用若中途失败会记录 `partial`，重试跳过已经写入的相同内容，不报告整批成功。
 
-复盘在临时目录运行，不获得成员的协调身份或 team-worker hooks。Claude Code 禁用内置工具及 MCP，Pi 禁用工具和扩展发现，Codex 使用只读沙箱。自定义命令的行为由操作者配置负责；提示词要求执行器只返回候选，不应把这当作通用进程安全沙箱。
+复盘在临时目录运行，不获得成员的协调身份或 team-worker hooks。Codex 使用只读沙箱。自定义命令的行为由操作者配置负责；提示词要求执行器只返回候选，不应把这当作通用进程安全沙箱。
 
 ## 全局配置
 
@@ -98,9 +98,7 @@ daemon 的 `config.json` 可设置：
 文件、API、CLI 和调度测试随 `make test` 运行。真实执行器验收可执行：
 
 ```bash
-python3 scripts/verify-agent-memory.py --engine claude --with-reflection --bin-dir ./bin
-python3 scripts/verify-agent-memory.py --engine codex --bin-dir ./bin
-python3 scripts/verify-agent-memory.py --engine pi --bin-dir ./bin
+python3 scripts/verify-agent-memory.py --engine codex --with-reflection --bin-dir ./bin
 ```
 
 脚本使用已安装 CLI 的模型与登录配置，复制必要配置到临时目录，分别检查跨项目目录、更新规则后恢复旧会话，以及团队重建后的继承。验收会调用真实模型。结束时删除复制的认证配置，保留测试产物和报告；它不安装或修改执行器配置。压缩和长期运行中的更新另需按执行器实际能力验收，脚本没有覆盖这两项。

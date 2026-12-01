@@ -22,8 +22,8 @@ team-worker launch my-team -g "目标"  # 创建团队并启动
 [template]
 name = "my-team"              # 可省略，默认取文件名
 description = "一句话说明"
-command = ["claude"]          # 所有 Agent 默认使用的 CLI，默认 ["claude"]
-backend = "tmux"              # tmux 或 subprocess，默认 tmux
+command = ["codex"]           # 所有 Agent 默认使用的 CLI，默认 ["codex"]
+backend = "app-server"        # app-server 或 subprocess，默认 app-server
 repos = ["/srv/app"]          # 可选，git 仓库（daemon 机器上的路径）：每个 Agent 一个 worktree，也作为团队的默认仓库
 
 [template.env]                # 可选，所有 Agent 共用的环境变量，值里可以用 ${NAME}
@@ -166,8 +166,7 @@ blocked_by = ["backend", "frontend"]
 ```bash
 echo "代码仓库在 /src/app，测试命令是 make test" > team-prompt.md          # 可选：团队说明
 team-worker launch software-dev -t dev-team -g "给待办应用加上标签功能" --team-prompt-file team-prompt.md
-tmux attach -t team-worker-dev-team    # 观察各 Agent 的终端
-team-worker board serve                # 或在浏览器里打开看板（daemon 开了 --board 时直接访问它的地址）
+team-worker board serve                # 在浏览器里打开看板观察各 Agent（daemon 开了 --board 时直接访问它的地址）
 ```
 
 ### 多方案盲评

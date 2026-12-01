@@ -73,7 +73,7 @@ team-worker board serve ──> internal/board (同一看板的独立进程，�
 1. `team-worker spawn ...`（`internal/cli/spawn.go`）先准备原生会话命令、适配器和环境，再预登记本轮 Run ID 与会话元数据，最后启动 tmux 窗口或后台子进程并补齐进程信息，避免快速退出早于登记。
 2. 普通运行的包装命令在退出时执行 `team-worker lifecycle on-exit --run-id ... --code ...`；启用 `--keepalive` 时，由隐藏的 `lifecycle supervise` 子进程管理启动界面、子进程退出和重试。
 3. `store.AgentExitedRun` 仅接受当前 Run ID 的退出回报，将进行中任务退回 `pending` 并通知 Leader。每次重试分配新 Run ID；延迟到达的旧退出回报和旧会话钩子不会影响新运行。
-4. `sessions` 按团队、成员、用户保存准确原生会话 ID、原始命令、工作目录与恢复策略，退出不删除。只记录额外环境变量的名称，手动恢复时重新提供值。Claude、pi 预分配 ID；启动钩子可捕获原生 ID；Codex 按工作目录与注入的 Agent ID 查找唯一会话，歧义时拒绝恢复。
+4. `sessions` 按团队、成员、用户保存准确原生会话 ID、原始命令、工作目录与恢复策略，退出不删除。只记录额外环境变量的名称，手动恢复时重新提供值。app-server 成员记录 Codex 线程 ID；subprocess 的 Codex 按工作目录与注入的 Agent ID 查找唯一会话，歧义时拒绝恢复。
 5. keepalive 默认关闭，启用后连续快速退出默认最多重试 3 次，延迟指数增长至 1 分钟；运行满 1 分钟后重置连续失败计数。恢复重读团队上下文并提醒检查任务归属。主动 stop、替换、批准关闭和团队 cleanup 先写停止意图，重试登记在事务内校验旧 Run ID 与停止意图。
 6. tmux 窗口被直接关掉、退出钩子没机会执行时，`team-workerd` 每 `ReapInterval`（10 秒，`internal/server/daemon.go`）用 `proc.Probe` 扫一遍运行中的 Agent，带 Run ID 回收。监督进程本身消失后不会由 daemon 重建；用 `agent resume` 手动续接。
 7. 工作目录默认是 `<数据目录>/workspaces/<team>/<agent>`（`config` 里拼出），`--cwd` 可覆盖。

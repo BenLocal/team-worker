@@ -35,7 +35,7 @@
 | `TEAM_WORKER_LOG_FILE` | 日志写入此文件并按大小轮转，代替 stderr（`--log-file`）；设置后 CLI 自动拉起 daemon 时不再传 `--log-file` | 不设；自动拉起时为 `<数据目录>/team-workerd.log` |
 | `TEAM_WORKER_LOG_MAX_SIZE` | 日志文件达到多少 MB 时轮转（`--log-max-size`） | `20` |
 | `TEAM_WORKER_LOG_MAX_FILES` | 保留几个轮转后的日志文件（`--log-max-files`） | `5` |
-| `TEAM_WORKER_AUTO_REVIEW_COMMAND` | 请示 AI 自动审核运行的命令，按空格切分、不经过 shell；提示词从 stdin 传入，团队设了模型时追加 `--model <模型名>`，单次最长 5 分钟（见 [collaboration.md](collaboration.md#ai-自动审核)） | `claude -p --tools "" --no-session-persistence`（不给工具、不保存会话） |
+| `TEAM_WORKER_AUTO_REVIEW_COMMAND` | 请示 AI 自动审核运行的命令，按空格切分、不经过 shell；提示词从 stdin 传入，团队设了模型时追加 `--model <模型名>`，单次最长 5 分钟（见 [collaboration.md](collaboration.md#ai-自动审核)） | `codex --no-daemon exec --sandbox read-only --skip-git-repo-check --ephemeral`（只读沙箱、不保存会话） |
 | `TEAM_WORKER_MAGPIE_SESSION_LOGIN` | 设为 `1` 时开启 `GET /api/service-auth/magpie`：登录看板后进入 Magpie 不用再输 Web Key；未开启时该接口返回 404 | 不启用 |
 
 ## Agent 身份（spawn 注入）
@@ -54,8 +54,6 @@ spawn 启动 Agent 时把这些变量写进 Agent 的进程环境，Agent 里的
 | `TEAM_WORKER_BIN` | spawn 使用的 `team-worker` 可执行文件路径 | 无 |
 | `TEAM_WORKER_PLAN_MODE_REQUIRED` | 用 `--plan-required` spawn 的 Agent 会设为 `1`（也接受 `true`、`yes`），表示要先提交计划、经 Leader 批准再动手 | 否 |
 | `TEAM_WORKER_DATA_DIR`、`TEAM_WORKER_SOCKET`、`TEAM_WORKER_USER` | 同上文通用变量，spawn 按 daemon 的设置写入 | — |
-
-spawn 还会按 Agent 类型设置所用 CLI 的变量：以跳过权限确认的方式启动 dsh 时设置 `DSH_PERMISSION_MODE=danger-full-access`。
 
 ## 收件箱 `--exec` 回调
 
@@ -78,10 +76,7 @@ team-worker 读取 Agent CLI 的会话和用量文件时，按这些变量找目
 |---|---|---|
 | `HOME` | 各工具目录的基准，也决定 `~/.team-worker` 等默认路径 | 系统设置；镜像为 `/home/node` |
 | `XDG_CONFIG_HOME` | Magpie Web Key（`magpie/web.key`）等配置文件所在目录 | `~/.config` |
-| `CLAUDE_CONFIG_DIR` | Claude Code 的配置目录，读取用量 | `~/.claude` |
 | `CODEX_HOME` | Codex 的目录，读取会话和用量 | `~/.codex` |
-| `DSH_HOME` | dsh 的目录，读取会话 | `~/.dsh` |
-| `XDG_DATA_HOME` | OpenCode 数据库（`opencode/opencode.db`）所在目录，读取会话 | `~/.local/share` |
 
 ## Docker 容器
 
@@ -133,12 +128,10 @@ Dockerfile 用 ENV 设好、一般不需要改的变量：
 | 变量 | 值 | 作用 |
 |---|---|---|
 | `HOME` | `/home/node` | node 用户的家目录，即 home 卷 |
-| `TERM` | `xterm-256color` | tmux 和 Agent 终端的颜色支持 |
+| `TERM` | `xterm-256color` | Agent 终端的颜色支持 |
 | `PATH` | 前置 `/opt/team-worker/bin:/opt/venv/bin` | team-worker 和 Python 工具 |
 | `MAGPIE_ADDR` | `127.0.0.1:3425` | 容器内 Agent 使用的 Magpie 模型网关地址 |
 | `MAGPIE_BUN` | `/usr/local/bin/bun` | Magpie 插件运行时 |
-| `DISABLE_AUTOUPDATER` | `1` | 关闭 Claude Code 自动更新，版本随镜像固定 |
-| `NARB_DISABLE_NATIVE_CACHE` | `1` | 让 dsh 直接从 `node_modules` 加载原生扩展，不复制到 `/tmp`（systemd 模式下 `/tmp` 是 noexec） |
 | `PLAYWRIGHT_BROWSERS_PATH` | `/opt/ms-playwright` | 预装 Chromium 的位置 |
 | `DISPLAY` | `:99` | 虚拟桌面的 X 显示，成员启动的图形程序显示在这里 |
 | `DBUS_SESSION_BUS_ADDRESS` | `unix:path=/tmp/team-worker-desktop/bus` | 虚拟桌面的 D-Bus 会话总线，agent-desktop 经它的 AT-SPI 读取界面 |
@@ -162,7 +155,7 @@ Dockerfile 用 ENV 设好、一般不需要改的变量：
 | `TEAM_WORKER_CONFIG_DIR` | 配置目录，从中挂载 `providers.yaml`、`skills.yaml`、`prompt.yaml`、`mcp.yaml`、`plugin.yaml`，以及可选的 `env.yaml`、`gitconfig` | `docker/magpie-config` |
 | `TEAM_WORKER_PROVIDERS_FILE`、`TEAM_WORKER_SKILLS_FILE`、`TEAM_WORKER_PROMPT_FILE` 等 | 宿主机上的单个配置文件，优先于配置目录里的同名文件 | 配置目录里的文件 |
 
-`start` 会把宿主机上已设置的以下变量原样传进容器：`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、`TEAM_WORKER_WEB_URL`、`TEAM_WORKER_API_KEY`、`TEAM_WORKER_HTTP_ADDR`、`TEAM_WORKER_MAGPIE_SESSION_LOGIN`、`TEAM_WORKER_DESKTOP` 和各代理变量。`TEAM_WORKER_DIND=1` 时以 privileged、systemd 模式启动。Magpie 接管模型路由时，入口脚本会清掉 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL`。
+`start` 会把宿主机上已设置的以下变量原样传进容器：`TEAM_WORKER_WEB_URL`、`TEAM_WORKER_API_KEY`、`TEAM_WORKER_HTTP_ADDR`、`TEAM_WORKER_MAGPIE_SESSION_LOGIN`、`TEAM_WORKER_DESKTOP` 和各代理变量。`TEAM_WORKER_DIND=1` 时以 privileged、systemd 模式启动。
 
 ## 镜像构建参数
 
@@ -170,10 +163,9 @@ Dockerfile 用 ENV 设好、一般不需要改的变量：
 
 | 变量 | 作用 |
 |---|---|
-| `CLAUDE_VERSION`、`CODEX_VERSION`、`PI_VERSION` | Agent CLI 的 npm 版本 |
-| `DSH_VERSION`、`DSH_TUI_VERSION` | dsh 与 dsh-tui 的 npm 版本 |
+| `CODEX_VERSION` | Codex 的 npm 版本 |
 | `MAGPIE_VERSION` | Magpie 镜像 tag |
-| `BUN_VERSION`、`PNPM_VERSION`、`PLAYWRIGHT_VERSION`、`DOCKER_VERSION`、`AGENT_DESKTOP_VERSION` | 其他工具版本 |
+| `BUN_VERSION`、`PLAYWRIGHT_VERSION`、`DOCKER_VERSION`、`AGENT_DESKTOP_VERSION` | 其他工具版本 |
 | `DEBIAN_MIRROR`、`NPM_REGISTRY`、`PIP_INDEX_URL`、`BUN_DOWNLOAD_BASE`、`PLAYWRIGHT_DOWNLOAD_HOST` | 下载源，国内网络可换成镜像源 |
 | `GOPROXY` | 宿主机编译二进制时的 Go 模块代理 |
 | `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` | 构建时的代理；代理在本机回环地址时脚本自动加 `--network host` |

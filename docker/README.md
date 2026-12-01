@@ -11,7 +11,7 @@ TEAM_WORKER_ENV_FILE=/绝对路径/team-worker.env \
   ./docker/team-worker.sh start /绝对路径/你的项目 "创建团队，实现登录功能并验证"
 ```
 
-先编辑 `docker/magpie-config/providers.yaml`，或用 `TEAM_WORKER_PROVIDERS_FILE=/path/to/providers.yaml` 指定文件。默认配置通过环境变量 `LLM_API_BASE` 读取 OpenAI 兼容网关地址，所以 env-file 至少要有 `LLM_API_BASE=http://your-gateway:8000/v1`。每次启动都会导入该文件并配置 Claude；凭据通过环境变量或挂载文件提供，不写进镜像。文件格式错误会让启动失败；而 Magpie 暂时用不了的模型（比如所在 provider 在 Magpie 面板里被停用，或欠费）只在日志里留一条 `warning`，Claude、Codex 和 dsh 继续用 Magpie 当前给它们的模型，容器照常启动，不会反复重启。没有选择 Magpie 模型时，仍可使用 Claude 自身的登录配置。
+先编辑 `docker/magpie-config/providers.yaml`，或用 `TEAM_WORKER_PROVIDERS_FILE=/path/to/providers.yaml` 指定文件。默认配置通过环境变量 `LLM_API_BASE` 读取 OpenAI 兼容网关地址，所以 env-file 至少要有 `LLM_API_BASE=http://your-gateway:8000/v1`。每次启动都会导入该文件并配置 Codex 的模型；凭据通过环境变量或挂载文件提供，不写进镜像。文件格式错误会让启动失败；而 Magpie 暂时用不了的模型（比如所在 provider 在 Magpie 面板里被停用，或欠费）只在日志里留一条 `warning`，Codex 继续用 Magpie 当前给它的模型，容器照常启动，不会反复重启。
 
 ```bash
 ./docker/team-worker.sh shell    # 进入容器，可使用 team-worker / codex / git
@@ -24,13 +24,11 @@ TEAM_WORKER_ENV_FILE=/绝对路径/team-worker.env \
 
 容器启动时依次：导入 Magpie 配置（providers、插件、技能、MCP、Instructions）→ 第一条 CLI 命令自动拉起 `team-workerd`（看板、HTTP 监听和页头链接都由镜像的环境变量配置，不管哪个进程先拉起，配置都一样）→ 启动 Nginx。容器不再自带默认团队：用 `./docker/team-worker.sh shell` 进入后以 `team-worker team spawn-team`、`team-worker spawn`（或 `launch` 模板）创建团队和成员。
 
-team-workerd 启动时续接上次关停时还在运行的 Agent，所有团队都算：没有被 `agent stop` 停下、进程已不在、保存了原生会话，并且记录为运行中或中断退出（容器停止时关掉 tmux 就属于这种）的 Agent 按保存的参数（含 keepalive）`agent resume`，上下文保留；被停下的、keepalive 放弃重试的不续接。入口脚本在技能、MCP、Instructions 就位后才拉起 daemon，再执行 `team-worker agent restore` 等它恢复完；这条命令也可以随时手动执行，已在运行的不会再起一次。
+team-workerd 启动时续接上次关停时还在运行的 Agent，所有团队都算：没有被 `agent stop` 停下、进程已不在、保存了原生会话，并且记录为运行中或中断退出（容器停止就属于这种）的 Agent 按保存的参数（含 keepalive）`agent resume`，上下文保留；被停下的、keepalive 放弃重试的不续接。入口脚本在技能、MCP、Instructions 就位后才拉起 daemon，再执行 `team-worker agent restore` 等它恢复完；这条命令也可以随时手动执行，已在运行的不会再起一次。
 
 消息由 team-worker 自己送到 Agent 面前，规则和容器外完全一样（见仓库的 [docs/agents.md](../docs/agents.md)）：
 
-- Leader 和 Claude Worker 装有 team-worker hook：每轮结束时收到新消息、自己的待办任务和团队进展；干活途中也会收到新消息。
-- pi Worker 由内置扩展在空闲时自己开始新一轮。
-- 新消息一到，team-workerd 就把它从收件箱取走、粘贴进成员的 tmux 窗口（和 ClawTeam 的 `runtime watch` 一样，同一发送人 30 秒节流）；只有 hook 上报为「工作中」的 Claude 和 pi 交给 hook 投递。
+- 新消息一到，team-workerd 就在成员这一轮结束、回到「等待中」时，通过 Codex app-server 把它作为新一轮输入发给成员（同一发送人 30 秒节流）。
 - team-workerd 每 2 秒检查一次每个团队：出现新的、没有负责人的 pending 任务时，给该团队 Leader 的收件箱发一条消息，停在输入框的 Leader 因此也会收到。
 
 与 ClawTeam 面板不同，team-worker 的看板是只读的，没有 New Task 按钮，也没有 OpenAPI。新增任务在容器内用 CLI：
@@ -40,7 +38,7 @@ team-workerd 启动时续接上次关停时还在运行的 Agent，所有团队�
 team-worker task create <团队> "实现登录功能" -d "说明……"
 ```
 
-用 `--keepalive` spawn 的成员保存准确的原生会话 ID；进程未经批准退出后按 `--max-restarts`、`--restart-delay` 续接，等待时间逐次加倍、最长 1 分钟，运行满 1 分钟后重置连续次数。批准关停或 `agent stop` 后不再重启。供应商凭据错误需自行修正；tmux 会保留错误信息，不能只凭会话存在就判断模型可用。
+用 `--keepalive` spawn 的成员保存准确的原生会话 ID；进程未经批准退出后按 `--max-restarts`、`--restart-delay` 续接，等待时间逐次加倍、最长 1 分钟，运行满 1 分钟后重置连续次数。批准关停或 `agent stop` 后不再重启。供应商凭据错误需自行修正；看板和 `agent screen` 会保留错误信息，不能只凭会话存在就判断模型可用。
 
 ## 更新二进制而不重建镜像
 
@@ -118,7 +116,7 @@ env-file 也可以放部署者自己的变量（Docker env-file 的 `KEY=value` 
 
 镜像装有 [agent-desktop](https://github.com/vercel-labs/agent-desktop)（`AGENT_DESKTOP_VERSION`），让成员通过无障碍接口（AT-SPI）读取和操作图形程序，例如 LibreOffice：读出界面元素树，点按钮、填表单、选菜单，再读一次核对结果。容器启动时 `team-worker-desktop` 拉起一个虚拟桌面：Xvfb（`DISPLAY=:99`，1920×1080）、D-Bus 会话总线（`DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/team-worker-desktop/bus`）并打开无障碍开关，再加 Openbox 窗口管理器。这两个变量写在镜像的 ENV 里，所有成员都会继承；`SAL_USE_VCLPLUGIN=gtk3` 让 LibreOffice 用 GTK3 界面，agent-desktop 才读得到它的控件。非 systemd 模式由入口脚本启动并在退出后 3 秒重启，systemd 模式由 `team-worker-desktop.service` 启动；`TEAM_WORKER_DESKTOP=0` 时都不启动。
 
-agent-desktop 自带与版本匹配的使用说明。构建镜像时把其中的 `agent-desktop`（通用流程）和 `agent-desktop-linux`（Linux 平台说明）连同引用文件导出到 `/opt/agent-desktop/skills/`，默认 `skills.yaml` 把这个目录装给 claude、codex、dsh、pi。自定义 `skills.yaml` 时要保留这一项，成员才有这两份 skill。
+agent-desktop 自带与版本匹配的使用说明。构建镜像时把其中的 `agent-desktop`（通用流程）和 `agent-desktop-linux`（Linux 平台说明）连同引用文件导出到 `/opt/agent-desktop/skills/`，默认 `skills.yaml` 把这个目录装给成员。自定义 `skills.yaml` 时要保留这一项，成员才有这两份 skill。
 
 要点（细节见 skill）：
 
@@ -176,7 +174,7 @@ volumes:
   team-worker-home:
 ```
 
-- **providers.yaml**：按 ID 创建或更新 provider 和路由组，`claude.model` 选默认模型；`key` / `key_env`、`url` / `url_env` 各选一个，需要凭据的供应商设 `key_required: true`，Key 为空时 Leader 等待配置。`stays: "off"` 要加引号。字段、路由方式和常见做法见 [providers.yaml 使用说明](../docs/providers.md)。
+- **providers.yaml**：按 ID 创建或更新 provider 和路由组，`codex.model` 选默认模型；`key` / `key_env`、`url` / `url_env` 各选一个，需要凭据的供应商设 `key_required: true`，Key 为空时 Leader 等待配置。`stays: "off"` 要加引号。字段、路由方式和常见做法见 [providers.yaml 使用说明](../docs/providers.md)。
 - **skills.yaml**：启动时通过 Magpie Library 安装来源中的新技能并同步；已有同名技能保留。DinD 模式下 `team-worker-skills-update.timer` 每小时更新 Git 来源的技能；非 systemd 模式可手动运行 `docker exec --user node team-worker team-worker-ops skills --update`。
 - **prompt.yaml**：导入 Magpie Instructions，只更新文件中写明的字段。
 - **env.yaml**：通过 Magpie Library 写入环境变量（对 Codex 自动写入 `~/.codex/config.toml` 的 `[shell_environment_policy.set]`），并可选地将 `files` 中声明的凭据文件以 `0600` 权限原子落盘（如 `git-credentials`、`~/.m2/settings.xml`）。
@@ -253,9 +251,9 @@ HTTP_PROXY=http://127.0.0.1:7897 HTTPS_PROXY=http://127.0.0.1:7897 \
   ./docker/team-worker.sh build
 ```
 
-`build` 先在宿主机执行 `bins`（`make web` 加静态 `go build`，产物在 `TEAM_WORKER_BIN_DIR`，默认 `bin/docker`），再把这个目录作为名为 `bins` 的构建上下文交给 `docker build`，Dockerfile 只 `COPY` 现成的二进制，不在镜像里编译。因此宿主机需要 Go 和 Node；`GOPROXY`、`NPM_REGISTRY` 也作用于这一步。直接用 `docker build` 时要自己传 `--build-context bins=<二进制目录>`。默认镜像名 `team-worker-local:latest`，容器名 `team-worker`，用 `TEAM_WORKER_IMAGE`、`TEAM_WORKER_CONTAINER` 覆盖。镜像设置 `DISABLE_AUTOUPDATER=1`，工具版本随镜像固定；同时预装 Bun（Magpie 插件运行时）、Python Playwright 与 Chromium（浏览器测试）、dsh 与 dsh-tui、LibreOffice 与 ffmpeg（文档和音视频转换，含中文字体），以及 Agent 常用的命令行工具：rg、fd、jq、make、tree、file、less、zip/unzip、wget、rsync、sqlite3、lsof、ssh。
+`build` 先在宿主机执行 `bins`（`make web` 加静态 `go build`，产物在 `TEAM_WORKER_BIN_DIR`，默认 `bin/docker`），再把这个目录作为名为 `bins` 的构建上下文交给 `docker build`，Dockerfile 只 `COPY` 现成的二进制，不在镜像里编译。因此宿主机需要 Go 和 Node；`GOPROXY`、`NPM_REGISTRY` 也作用于这一步。直接用 `docker build` 时要自己传 `--build-context bins=<二进制目录>`。默认镜像名 `team-worker-local:latest`，容器名 `team-worker`，用 `TEAM_WORKER_IMAGE`、`TEAM_WORKER_CONTAINER` 覆盖。工具版本随镜像固定；镜像同时预装 Bun（Magpie 插件运行时）、Python Playwright 与 Chromium（浏览器测试）、LibreOffice 与 ffmpeg（文档和音视频转换，含中文字体），以及 Agent 常用的命令行工具：rg、fd、jq、make、tree、file、less、zip/unzip、wget、rsync、sqlite3、lsof、ssh。
 
-项目挂载到 `/workspace`，修改直接写回宿主机；Linux 上项目需允许容器用户 UID 1000 读写。`<容器名>-home` 卷保存 Claude 登录状态、原生会话历史、team-worker 数据库和 Magpie 配置。重启容器时，Leader 有准确会话标识就续接原会话，否则创建新会话；Worker 需用 `team-worker agent resume` 手动续接。tmux 会话会重新创建。
+项目挂载到 `/workspace`，修改直接写回宿主机；Linux 上项目需允许容器用户 UID 1000 读写。`<容器名>-home` 卷保存 Codex 登录状态、原生会话历史、team-worker 数据库和 Magpie 配置。重启容器时，daemon 按上文规则续接还在运行的成员；其他成员需用 `team-worker agent resume` 手动续接。
 
 ## 与 ClawTeam-Docker 的差异
 

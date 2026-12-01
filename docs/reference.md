@@ -63,7 +63,7 @@ TEAM_WORKER_SERVER_URL='' TEAM_WORKER_API_KEY='' team-worker team discover
 
 `team-worker config health` 检查 CLI 依赖的东西，配置不对时先跑它。本地模式检查数据目录能否写入、数据库能否被当前用户以读写方式打开、socket 的权限是否为 0600，以及 daemon 是否应答；远程模式检查服务地址、是否设置了 Key，以及服务端是否应答。它不会启动 daemon：socket 文件还在但 daemon 已经退出时，报告 socket 不应答。发现问题时退出码为 1，`--json` 输出的字段名与 ClawTeam 的 `config health` 一致（`data_dir`、`writable`、`latency_ms`、`teams_count` 等），另有 `problems` 列出发现的问题。服务部署在反向代理的子路径下时，`TEAM_WORKER_SERVER_URL` 要带上这个路径（比如 `http://server-host:28088/team-worker-api`），否则请求会落到代理的其他位置。
 
-team-workerd 是服务端，所有实际工作都由它完成；team-worker 只是客户端，走本地 socket 还是 HTTP 只是传输方式不同，命令的行为完全一样。启动成员（`spawn`、`launch`、`agent resume`、`harness conduct`）、停止成员（`agent stop`、`team cleanup`、`harness abort`）、看成员终端（`agent screen`）、读原生会话文件（`cost sync`、补抓 Codex 和 dsh 的会话 ID）都在 daemon 所在的机器上进行。成员继承 **daemon 的环境变量**，再叠加适配器、profile、模板和请求里的 `--env`；profile 和按名字引用的模板也来自 daemon 那台机器的 `~/.team-worker`。命令里的路径（`--cwd` 等）指 daemon 那台机器上的路径；`--task-file`、`--team-prompt-file` 和 `launch` 的模板文件例外，由客户端读出内容发过去。看板的实时终端只在看板跑在 daemon 那台机器上时可用（`team-workerd --board`）。
+team-workerd 是服务端，所有实际工作都由它完成；team-worker 只是客户端，走本地 socket 还是 HTTP 只是传输方式不同，命令的行为完全一样。启动成员（`spawn`、`launch`、`agent resume`、`harness conduct`）、停止成员（`agent stop`、`team cleanup`、`harness abort`）、看成员终端（`agent screen`）、读原生会话文件（`cost sync`、补抓 Codex 的会话 ID）都在 daemon 所在的机器上进行。成员继承 **daemon 的环境变量**，再叠加适配器、profile、模板和请求里的 `--env`；profile 和按名字引用的模板也来自 daemon 那台机器的 `~/.team-worker`。命令里的路径（`--cwd` 等）指 daemon 那台机器上的路径；`--task-file`、`--team-prompt-file` 和 `launch` 的模板文件例外，由客户端读出内容发过去。看板的实时终端只在看板跑在 daemon 那台机器上时可用（`team-workerd --board`）。
 
 ### 操作员模式：`--remote`
 
@@ -240,7 +240,6 @@ team-workerd 记录这些事件：
 | `POST /v1/agents/restore` | 续接所有团队里没有停止意图、记录为运行中或中断退出（退出码 -1，手动关掉的 tmux 窗口也算）、进程已不在、保存了会话的成员（daemon 启动时自动执行一次），返回每个成员的结果 `model.RestoredAgent` |
 | `POST /v1/launch` | 按模板建团队并启动全部成员（`model.LaunchRequest`；`templateText` 是客户端读出的模板文件内容） |
 | `GET/PUT /v1/profiles` | 读取 / 整体保存 daemon `config.json` 里的运行配置和端点预设（`profile`、`preset` 命令用它） |
-| `POST /v1/profile-doctor/{client}` | 在 daemon 机器上修复客户端的本地状态，目前只支持 `claude`：在 `~/.claude.json` 里设置 `hasCompletedOnboarding`，保留其他内容 |
 | `POST /v1/profiles/{name}/test` | 在 daemon 上用一句短提示运行一次该 profile（请求体 `prompt`、`cwd`），返回命令、退出码和输出 |
 | `POST/DELETE /v1/teams/{team}/harness/conduct` | 让 daemon 开始 / 停止调度团队正在进行的 harness 运行，停止不影响这一轮本身 |
 | `POST /v1/teams/{team}/agents/stop` | 批量保存团队的停止意图并返回进程记录 |

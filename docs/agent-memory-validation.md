@@ -14,7 +14,7 @@
 | Codex CLI 0.167.0 | 通过，两个项目产物均为 A | 通过，产物改为 B | 通过，个人规则及历史保留 |
 | Pi 1.5.0 | 本地受额度限制；部署环境使用临时网关配置通过 | 部署环境通过，产物改为 B | 部署环境通过，个人规则及历史保留 |
 
-复现命令：
+复现命令（2026-12-01 起只内置 Codex，脚本只接受 `--engine codex`；Claude Code 和 Pi 的命令保留为当时的记录）：
 
 ```bash
 python3 scripts/verify-agent-memory.py --engine claude --bin-dir ./bin
