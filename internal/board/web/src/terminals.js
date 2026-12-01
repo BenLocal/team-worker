@@ -1,4 +1,4 @@
-// DSH-web style conversational view for Codex app-server agents.
+// Conversational view for Codex app-server agents.
 // Loads bounded persisted history from transcripts.db and streams live
 // structured events (messages, streaming assistant text, collapsible tool
 // cards, status updates) over WebSocket.
@@ -115,7 +115,7 @@ export class AgentTerminal {
     this.itemNodes = new Map(); // itemId -> { el, bodyEl, content, kind, meta, stateEl }
 
     this.element = document.createElement("section");
-    this.element.className = "term-card dsh-card";
+    this.element.className = "term-card conv-card";
     this.element.dataset.agent = member.name;
     this.element.setAttribute("aria-label", `${member.name} conversation`);
     this.element.innerHTML = `
@@ -125,7 +125,7 @@ export class AgentTerminal {
         <span class="term-role"></span>
         <span class="term-status" role="status"></span>
       </div>
-      <div class="dsh-meta-strip">
+      <div class="conv-meta-strip">
         <span class="term-work"></span>
         <span class="term-activity"></span>
         <span class="term-protocol"></span>
@@ -137,19 +137,19 @@ export class AgentTerminal {
         <button type="button" class="reconnect">Reconnect</button>
         <button type="button" class="expand">Full screen</button>
       </div>
-      <div class="dsh-viewport">
-        <div class="dsh-history-bar">
-          <span class="dsh-history-label">Loading recent history...</span>
-          <span class="dsh-thread-id"></span>
+      <div class="conv-viewport">
+        <div class="conv-history-bar">
+          <span class="conv-history-label">Loading recent history...</span>
+          <span class="conv-thread-id"></span>
         </div>
-        <div class="dsh-feed" role="log" aria-live="polite"></div>
-        <button type="button" class="dsh-jump-bottom" hidden>↓ Latest</button>
+        <div class="conv-feed" role="log" aria-live="polite"></div>
+        <button type="button" class="conv-jump-bottom" hidden>↓ Latest</button>
       </div>
-      <form class="dsh-composer">
-        <textarea class="dsh-input" rows="1" placeholder="Send a message to Codex (Enter to send, Shift+Enter for newline)..."></textarea>
-        <div class="dsh-composer-actions">
-          <button type="button" class="dsh-stop" hidden>Stop</button>
-          <button type="submit" class="dsh-send">Send</button>
+      <form class="conv-composer">
+        <textarea class="conv-input" rows="1" placeholder="Send a message to Codex (Enter to send, Shift+Enter for newline)..."></textarea>
+        <div class="conv-composer-actions">
+          <button type="button" class="conv-stop" hidden>Stop</button>
+          <button type="submit" class="conv-send">Send</button>
         </div>
       </form>
       <p class="term-error" role="status"></p>`;
@@ -158,15 +158,15 @@ export class AgentTerminal {
     this.error = this.element.querySelector(".term-error");
     this.promptButton = this.element.querySelector(".prompt");
     this.moreButton = this.element.querySelector(".more-history");
-    this.viewport = this.element.querySelector(".dsh-viewport");
-    this.feed = this.element.querySelector(".dsh-feed");
-    this.historyLabel = this.element.querySelector(".dsh-history-label");
-    this.threadEl = this.element.querySelector(".dsh-thread-id");
-    this.jumpBtn = this.element.querySelector(".dsh-jump-bottom");
-    this.composer = this.element.querySelector(".dsh-composer");
-    this.inputEl = this.element.querySelector(".dsh-input");
-    this.sendBtn = this.element.querySelector(".dsh-send");
-    this.stopBtn = this.element.querySelector(".dsh-stop");
+    this.viewport = this.element.querySelector(".conv-viewport");
+    this.feed = this.element.querySelector(".conv-feed");
+    this.historyLabel = this.element.querySelector(".conv-history-label");
+    this.threadEl = this.element.querySelector(".conv-thread-id");
+    this.jumpBtn = this.element.querySelector(".conv-jump-bottom");
+    this.composer = this.element.querySelector(".conv-composer");
+    this.inputEl = this.element.querySelector(".conv-input");
+    this.sendBtn = this.element.querySelector(".conv-send");
+    this.stopBtn = this.element.querySelector(".conv-stop");
 
     this.element.querySelector(".term-name").textContent = member.name;
     this.promptButton.addEventListener("click", () => openMemberPrompt(this.team, this.member.name, this.member.user, this.promptButton));
@@ -298,7 +298,7 @@ export class AgentTerminal {
 
       if (messages.length === 0) {
         const empty = document.createElement("div");
-        empty.className = "dsh-empty";
+        empty.className = "conv-empty";
         empty.textContent = this.state.live
           ? "Connected. Waiting for conversation activity..."
           : (this.state.reason || "No conversation history recorded yet.");
@@ -322,7 +322,7 @@ export class AgentTerminal {
   }
 
   clearEmptyState() {
-    const empty = this.feed.querySelector(".dsh-empty");
+    const empty = this.feed.querySelector(".conv-empty");
     if (empty) empty.remove();
   }
 
@@ -378,16 +378,16 @@ export class AgentTerminal {
 
   buildUserBubble(text, kind, ts) {
     const row = document.createElement("div");
-    row.className = "dsh-row dsh-row-user";
+    row.className = "conv-row conv-row-user";
     const bubble = document.createElement("div");
-    bubble.className = "dsh-bubble-user";
+    bubble.className = "conv-bubble-user";
     const body = document.createElement("div");
-    body.className = "dsh-user-text dsh-md";
+    body.className = "conv-user-text conv-md";
     body.innerHTML = renderMarkdown(text);
     bubble.append(body);
     if (kind === "steer" || ts) {
       const foot = document.createElement("div");
-      foot.className = "dsh-msg-meta";
+      foot.className = "conv-msg-meta";
       foot.textContent = [kind === "steer" ? "steer" : "", ts].filter(Boolean).join(" · ");
       bubble.append(foot);
     }
@@ -397,20 +397,20 @@ export class AgentTerminal {
 
   buildAssistantBlock(text, ts, streaming, kind = "agentMessage") {
     const row = document.createElement("div");
-    row.className = "dsh-row dsh-row-assistant";
+    row.className = "conv-row conv-row-assistant";
     if (kind === "plan") {
       const tag = document.createElement("div");
-      tag.className = "dsh-plan-label";
+      tag.className = "conv-plan-label";
       tag.textContent = "Plan";
       row.append(tag);
     }
     const body = document.createElement("div");
-    body.className = "dsh-assistant-body dsh-md" + (streaming ? " streaming" : "");
+    body.className = "conv-assistant-body conv-md" + (streaming ? " streaming" : "");
     body.innerHTML = renderMarkdown(text);
     row.append(body);
     if (ts) {
       const meta = document.createElement("div");
-      meta.className = "dsh-msg-meta";
+      meta.className = "conv-msg-meta";
       meta.textContent = ts;
       row.append(meta);
     }
@@ -426,24 +426,24 @@ export class AgentTerminal {
 
   buildThinkingBlock(text, ts, streaming) {
     const details = document.createElement("details");
-    details.className = "dsh-thinking";
+    details.className = "conv-thinking";
     if (streaming) details.open = true;
 
     const summary = document.createElement("summary");
-    summary.className = "dsh-thinking-head";
+    summary.className = "conv-thinking-head";
     const label = document.createElement("span");
-    label.className = "dsh-thinking-label";
+    label.className = "conv-thinking-label";
     label.textContent = this.thinkingTitle(text, streaming);
     summary.append(label);
     if (ts) {
       const timeEl = document.createElement("span");
-      timeEl.className = "dsh-msg-meta";
+      timeEl.className = "conv-msg-meta";
       timeEl.textContent = ts;
       summary.append(timeEl);
     }
 
     const body = document.createElement("div");
-    body.className = "dsh-thinking-body dsh-md" + (streaming ? " streaming" : "");
+    body.className = "conv-thinking-body conv-md" + (streaming ? " streaming" : "");
     body.innerHTML = renderMarkdown(text);
 
     details.append(summary, body);
@@ -452,34 +452,34 @@ export class AgentTerminal {
 
   buildToolCard(kind, meta, output, running) {
     const details = document.createElement("details");
-    details.className = "dsh-tool";
+    details.className = "conv-tool";
     if (running) details.open = true;
 
     const summary = document.createElement("summary");
-    summary.className = "dsh-tool-head";
+    summary.className = "conv-tool-head";
     const info = toolSummary(kind, meta);
 
     const statusDot = document.createElement("span");
     const exitCode = meta.exitCode;
-    statusDot.className = "dsh-tool-dot " + (running ? "running" : (exitCode !== undefined && exitCode !== 0 ? "fail" : "ok"));
+    statusDot.className = "conv-tool-dot " + (running ? "running" : (exitCode !== undefined && exitCode !== 0 ? "fail" : "ok"));
 
     const badge = document.createElement("span");
-    badge.className = "dsh-tool-badge";
+    badge.className = "conv-tool-badge";
     badge.textContent = info.badge;
 
     const title = document.createElement("span");
-    title.className = "dsh-tool-title";
+    title.className = "conv-tool-title";
     title.textContent = info.title;
     title.title = info.title;
 
     const stateEl = document.createElement("span");
-    stateEl.className = "dsh-tool-state";
+    stateEl.className = "conv-tool-state";
     stateEl.textContent = running ? "running..." : (exitCode !== undefined && exitCode !== 0 ? `exit ${exitCode}` : "done");
 
     summary.append(statusDot, badge, title, stateEl);
 
     const pre = document.createElement("pre");
-    pre.className = "dsh-tool-out";
+    pre.className = "conv-tool-out";
     pre.textContent = output || "(no output)";
 
     details.append(summary, pre);
@@ -488,14 +488,14 @@ export class AgentTerminal {
 
   buildSystemDivider(text, ts) {
     const el = document.createElement("div");
-    el.className = "dsh-system";
+    el.className = "conv-system";
     el.textContent = ts ? `${text} · ${ts}` : text;
     return el;
   }
 
   buildErrorBanner(text, ts) {
     const el = document.createElement("div");
-    el.className = "dsh-error-item";
+    el.className = "conv-error-item";
     el.textContent = ts ? `[${ts}] ${text}` : text;
     return el;
   }
@@ -613,10 +613,10 @@ export class AgentTerminal {
         node.titleEl.textContent = info.title;
         node.titleEl.title = info.title;
         const exitCode = meta.exitCode;
-        node.dotEl.className = "dsh-tool-dot " + (exitCode !== undefined && exitCode !== 0 ? "fail" : "ok");
+        node.dotEl.className = "conv-tool-dot " + (exitCode !== undefined && exitCode !== 0 ? "fail" : "ok");
         node.stateEl.textContent = exitCode !== undefined && exitCode !== 0 ? `exit ${exitCode}` : "done";
         node.bodyEl.textContent = node.content || "(no output)";
-        // Collapse successful commands automatically once done, like DSH web.
+        // Collapse successful commands automatically once done.
         if (exitCode === undefined || exitCode === 0) node.el.open = false;
       }
       if (this.autoScroll) this.scrollToBottom();

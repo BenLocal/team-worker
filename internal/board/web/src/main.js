@@ -89,7 +89,7 @@ function changed(region, value) {
   return true;
 }
 
-/* ---------------- rail: teams and members, operated like dsh's Workspaces ---------------- */
+/* ---------------- rail: teams and members ---------------- */
 const MEMBER_PAGE = 12;
 const RAIL_PREFS = "team-worker.rail.prefs";
 const rail = (() => {
@@ -361,7 +361,7 @@ function teamRow({ t, b, at }) {
           ["Copy team name", () => copyText(t.name)],
         ]) }, icon(ICONS.more))),
     open && b && members.length ? el("ul", { class: "people", id: "people-" + t.name, "aria-label": t.name + " members" }, memberRows(t, b)) : null);
-  // Dragging a team reorders it and switches to manual sorting, as in dsh.
+  // Dragging a team reorders it and switches to manual sorting.
   li.addEventListener("dragstart", (e) => { rail.drag = t.name; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.name); });
   li.addEventListener("dragend", () => { rail.drag = null; state.keys.rail = ""; renderRail(); });
   li.addEventListener("dragover", (e) => { if (rail.drag && rail.drag !== t.name) { e.preventDefault(); li.classList.add("drop-target"); } });

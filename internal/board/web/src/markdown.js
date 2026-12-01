@@ -1,4 +1,4 @@
-// Lightweight, XSS-safe GFM Markdown renderer for DSH-web style messages.
+// Lightweight, XSS-safe GFM Markdown renderer for agent messages.
 // Raw HTML is always escaped before applying inline/block formatting.
 
 export function escapeHTML(str) {
@@ -14,7 +14,7 @@ function renderInline(raw) {
   const codeSpans = [];
   let text = escapeHTML(raw).replace(/`([^`\n]+)`/g, (_, code) => {
     const idx = codeSpans.length;
-    codeSpans.push(`<code class="dsh-inline-code">${code}</code>`);
+    codeSpans.push(`<code class="conv-inline-code">${code}</code>`);
     return `\x00CODE${idx}\x00`;
   });
 
@@ -71,8 +71,8 @@ export function renderMarkdown(input) {
         i++;
       }
       if (i < lines.length) i++; // consume closing fence
-      const header = lang ? `<div class="dsh-code-lang">${escapeHTML(lang)}</div>` : "";
-      out.push(`<div class="dsh-code-wrap">${header}<pre class="dsh-code"><code>${escapeHTML(codeLines.join("\n"))}</code></pre></div>`);
+      const header = lang ? `<div class="conv-code-lang">${escapeHTML(lang)}</div>` : "";
+      out.push(`<div class="conv-code-wrap">${header}<pre class="conv-code"><code>${escapeHTML(codeLines.join("\n"))}</code></pre></div>`);
       continue;
     }
 
@@ -116,7 +116,7 @@ export function renderMarkdown(input) {
       const tbody = rows.length
         ? `<tbody>${rows.map((r) => `<tr>${headers.map((_, idx) => `<td>${renderInline(r[idx] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody>`
         : "";
-      out.push(`<div class="dsh-table-wrap"><table>${thead}${tbody}</table></div>`);
+      out.push(`<div class="conv-table-wrap"><table>${thead}${tbody}</table></div>`);
       continue;
     }
 
