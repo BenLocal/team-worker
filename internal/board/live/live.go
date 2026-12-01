@@ -213,7 +213,9 @@ func (t *terminals) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer t.viewers.Add(-1)
 
-	history, status, ch, unsub, ok := t.src.Subscribe(tok.key)
+	// The page loads saved history from the transcript API; the output
+	// buffer Subscribe also returns is not sent.
+	_, status, ch, unsub, ok := t.src.Subscribe(tok.key)
 	if !ok {
 		http.Error(w, "Agent stream is offline", http.StatusConflict)
 		return
@@ -227,10 +229,10 @@ func (t *terminals) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(maxMessage)
-	t.relay(r.Context(), conn, tok.key, tok.control, history, status, ch)
+	t.relay(r.Context(), conn, tok.key, tok.control, status, ch)
 }
 
-func (t *terminals) relay(parent context.Context, conn *websocket.Conn, key string, control bool, history string, status appserver.StatusSnapshot, ch <-chan appserver.Event) {
+func (t *terminals) relay(parent context.Context, conn *websocket.Conn, key string, control bool, status appserver.StatusSnapshot, ch <-chan appserver.Event) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 
@@ -251,13 +253,6 @@ func (t *terminals) relay(parent context.Context, conn *websocket.Conn, key stri
 		Alive:    &alive,
 		Activity: status.Activity,
 		ThreadID: status.ThreadID,
-	}); err != nil {
-		conn.CloseNow()
-		return
-	}
-	if err := sendJSON(map[string]any{
-		"type": "history",
-		"data": history,
 	}); err != nil {
 		conn.CloseNow()
 		return

@@ -112,7 +112,12 @@ export class AgentTerminal {
     this.pollTimer = null;
     this.activity = member.agent?.activity || "";
     this.threadId = "";
-    this.itemNodes = new Map(); // itemId -> { el, bodyEl, content, kind, meta, stateEl }
+    this.itemNodes = new Map(); // itemId -> { el, bodyEl, content, kind, meta, stateEl, live }
+    // Keys of rendered messages without an item id, to skip a replayed duplicate.
+    this.seenMessages = new Set();
+    // Stream events held while the transcript reloads after (re)connecting.
+    this.buffered = null;
+    this.transcriptSeq = 0;
 
     this.element = document.createElement("section");
     this.element.className = "term-card conv-card";
@@ -173,7 +178,8 @@ export class AgentTerminal {
     this.element.addEventListener("pointerdown", () => selectCard(this));
     this.element.addEventListener("focusin", () => selectCard(this));
     this.element.querySelector(".reconnect").addEventListener("click", () => {
-      this.loadTranscript().then(() => { if (this.state.live) this.connect(); });
+      if (this.state.live) this.connect();
+      else this.loadTranscript();
     });
     this.moreButton.addEventListener("click", () => {
       this.historyLimit = Math.min(MAX_HISTORY_LIMIT, this.historyLimit + 120);
@@ -213,11 +219,12 @@ export class AgentTerminal {
     });
 
     this.update(member, tasks);
-    this.loadTranscript().then(() => {
-      if (this.disposed) return;
-      if (this.state.live) this.connect();
-      else if (this.state.log) this.startPoll();
-    });
+    // A live card loads its transcript once the stream is connected.
+    if (this.state.live) this.connect();
+    else {
+      this.loadTranscript();
+      if (this.state.log) this.startPoll();
+    }
   }
 
   autoSizeInput() {
@@ -267,7 +274,7 @@ export class AgentTerminal {
 
     if (this.state.live && !prev.live) {
       this.stopPoll();
-      this.loadTranscript().then(() => { if (!this.disposed) this.connect(); });
+      this.connect();
     } else if (!this.state.live && prev.live) {
       this.closeWS();
       this.setStatus(this.state.reason || "offline", "disconnected");
@@ -282,19 +289,24 @@ export class AgentTerminal {
   }
 
   async loadTranscript() {
+    const seq = ++this.transcriptSeq;
     try {
       const data = await request(
         `api/teams/${encodeURIComponent(this.team)}/agents/${encodeURIComponent(this.member.name)}/transcript?limit=${this.historyLimit}`,
       );
-      if (this.disposed) return;
+      // Only the latest request renders; an older answer may arrive last.
+      if (this.disposed || seq !== this.transcriptSeq) return;
       const messages = Array.isArray(data.messages) ? data.messages : [];
       const sessions = Array.isArray(data.sessions) ? data.sessions : [];
       if (sessions.length > 0 && sessions[0].threadId) {
         this.threadId = sessions[0].threadId;
         this.threadEl.textContent = `thread ${this.threadId.slice(0, 12)}`;
       }
+      // Items still streaming are not saved yet; keep them across the reload.
+      const streaming = [...this.itemNodes].filter(([, node]) => node.live);
       this.feed.replaceChildren();
       this.itemNodes.clear();
+      this.seenMessages.clear();
 
       if (messages.length === 0) {
         const empty = document.createElement("div");
@@ -308,6 +320,12 @@ export class AgentTerminal {
           this.appendTranscriptMessage(msg);
         }
       }
+      for (const [id, node] of streaming) {
+        if (this.itemNodes.has(id)) continue;
+        this.clearEmptyState();
+        this.feed.append(node.el);
+        this.itemNodes.set(id, node);
+      }
       this.historyLabel.textContent = messages.length > 0
         ? `Showing latest ${messages.length} items (cap ${this.historyLimit})`
         : "No saved history yet";
@@ -315,7 +333,7 @@ export class AgentTerminal {
       if (this.autoScroll) this.scrollToBottom();
       this.error.textContent = "";
     } catch (err) {
-      if (this.disposed) return;
+      if (this.disposed || seq !== this.transcriptSeq) return;
       this.historyLabel.textContent = "History unavailable";
       this.error.textContent = err.message;
     }
@@ -337,6 +355,12 @@ export class AgentTerminal {
   }
 
   appendTranscriptMessage(msg) {
+    if (msg.itemId && this.itemNodes.has(msg.itemId)) return;
+    if (!msg.itemId && msg.turnId) {
+      const key = [msg.role, msg.kind, msg.turnId, msg.content ?? msg.data ?? ""].join("\u0000");
+      if (this.seenMessages.has(key)) return;
+      this.seenMessages.add(key);
+    }
     this.clearEmptyState();
     const meta = parseMeta(msg.metadata);
     const ts = formatTime(msg.createdAt || msg.timestamp);
@@ -414,7 +438,7 @@ export class AgentTerminal {
       meta.textContent = ts;
       row.append(meta);
     }
-    return { el: row, bodyEl: body, content: text, role: "assistant", kind };
+    return { el: row, bodyEl: body, content: text, role: "assistant", kind, live: Boolean(streaming) };
   }
 
   thinkingTitle(text, streaming) {
@@ -447,7 +471,7 @@ export class AgentTerminal {
     body.innerHTML = renderMarkdown(text);
 
     details.append(summary, body);
-    return { el: details, bodyEl: body, labelEl: label, content: text, role: "assistant", kind: "reasoning" };
+    return { el: details, bodyEl: body, labelEl: label, content: text, role: "assistant", kind: "reasoning", live: Boolean(streaming) };
   }
 
   buildToolCard(kind, meta, output, running) {
@@ -483,7 +507,7 @@ export class AgentTerminal {
     pre.textContent = output || "(no output)";
 
     details.append(summary, pre);
-    return { el: details, bodyEl: pre, stateEl, dotEl: statusDot, titleEl: title, content: output || "", role: "tool", kind, meta };
+    return { el: details, bodyEl: pre, stateEl, dotEl: statusDot, titleEl: title, content: output || "", role: "tool", kind, meta, live: Boolean(running) };
   }
 
   buildSystemDivider(text, ts) {
@@ -523,6 +547,7 @@ export class AgentTerminal {
         content: msg.data,
         metadata: msg.metadata,
         itemId: msg.itemId,
+        turnId: msg.turnId,
         createdAt: msg.timestamp,
       });
       if (this.autoScroll) this.scrollToBottom();
@@ -553,6 +578,8 @@ export class AgentTerminal {
       this.clearEmptyState();
       const id = msg.itemId;
       let node = id ? this.itemNodes.get(id) : null;
+      // A finished node came from the saved transcript; it is already complete.
+      if (node && !node.live) return;
       if (!node) {
         node = msg.role === "assistant"
           ? (msg.kind === "reasoning"
@@ -581,6 +608,7 @@ export class AgentTerminal {
     if (msg.type === "item_done") {
       const id = msg.itemId;
       let node = id ? this.itemNodes.get(id) : null;
+      if (node && !node.live) return;
       if (!node) {
         this.appendTranscriptMessage({
           role: msg.role,
@@ -594,6 +622,7 @@ export class AgentTerminal {
         return;
       }
       if (msg.data) node.content = msg.data;
+      node.live = false;
       if (node.role === "assistant") {
         node.bodyEl.classList.remove("streaming");
         node.bodyEl.innerHTML = renderMarkdown(node.content);
@@ -634,9 +663,9 @@ export class AgentTerminal {
 
   async connect() {
     if (this.disposed || !this.state.live) return;
+    this.closeWS();
     const gen = ++this.generation;
     this.error.textContent = "";
-    this.closeWS();
     this.setStatus("connecting...", "");
 
     try {
@@ -651,34 +680,39 @@ export class AgentTerminal {
       wsURL.searchParams.set("ticket", data.ticket);
       const ws = new WebSocket(wsURL);
       this.ws = ws;
+      // Hold events until the transcript is reloaded, so nothing said while
+      // the stream was down is missing and nothing is shown twice.
+      this.buffered = [];
 
-      ws.addEventListener("open", () => {
+      ws.addEventListener("open", async () => {
         if (this.disposed || gen !== this.generation) return;
         this.retryDelay = 1000;
         const act = this.activity ? ` · ${this.activity}` : "";
         this.setStatus(`live${act}`, "connected");
+        await this.loadTranscript();
+        if (this.disposed || gen !== this.generation) return;
+        const held = this.buffered || [];
+        this.buffered = null;
+        for (const msg of held) this.handleStreamEvent(msg);
       });
 
       ws.addEventListener("message", (event) => {
         if (this.disposed || gen !== this.generation) return;
+        let msg;
         try {
-          const msg = JSON.parse(event.data);
-          this.handleStreamEvent(msg);
+          msg = JSON.parse(event.data);
         } catch {
-          // Ignore malformed frames.
+          return; // Ignore malformed frames.
         }
+        if (this.buffered) this.buffered.push(msg);
+        else this.handleStreamEvent(msg);
       });
 
       ws.addEventListener("close", (event) => {
         if (this.disposed || gen !== this.generation) return;
         this.ws = null;
         this.setStatus(event.reason || "disconnected", "disconnected");
-        if (this.state.live) {
-          this.retryTimer = setTimeout(() => {
-            this.retryDelay = Math.min(this.retryDelay * 2, 10000);
-            this.connect();
-          }, this.retryDelay);
-        }
+        if (this.state.live) this.scheduleReconnect();
       });
 
       ws.addEventListener("error", () => {
@@ -689,10 +723,24 @@ export class AgentTerminal {
       if (this.disposed || gen !== this.generation) return;
       this.setStatus("offline", "disconnected");
       this.error.textContent = err.message;
+      // Show the saved history meanwhile, and try again while the agent runs.
+      this.loadTranscript();
+      if (this.state.live) this.scheduleReconnect();
     }
   }
 
+  scheduleReconnect() {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => {
+      this.retryDelay = Math.min(this.retryDelay * 2, 10000);
+      this.connect();
+    }, this.retryDelay);
+  }
+
   closeWS() {
+    // Invalidate a connect still waiting for its ticket, too.
+    this.generation++;
+    this.buffered = null;
     clearTimeout(this.retryTimer);
     this.retryTimer = null;
     if (this.ws) {

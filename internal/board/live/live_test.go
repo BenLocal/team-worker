@@ -59,7 +59,7 @@ func (f *fakeSource) Interrupt(_ context.Context, _, _ string) error {
 }
 
 // dialControl opens a control stream to src and returns it after the
-// initial status and history frames.
+// initial status frame.
 func dialControl(t *testing.T, ctx context.Context, src *fakeSource) *websocket.Conn {
 	t.Helper()
 	h := newHandler(func(_ context.Context, team, agent string) (string, error) {
@@ -95,20 +95,13 @@ func dialControl(t *testing.T, ctx context.Context, src *fakeSource) *websocket.
 	}
 	t.Cleanup(func() { conn.CloseNow() })
 
-	// First two frames: status + history.
+	// The first frame is the status; history comes from the transcript API.
 	_, raw1, err := conn.Read(ctx)
 	if err != nil {
 		t.Fatalf("read status: %v", err)
 	}
 	if !strings.Contains(string(raw1), `"type":"status"`) || !strings.Contains(string(raw1), `"thr-1"`) {
 		t.Fatalf("unexpected status frame: %s", raw1)
-	}
-	_, raw2, err := conn.Read(ctx)
-	if err != nil {
-		t.Fatalf("read history: %v", err)
-	}
-	if !strings.Contains(string(raw2), `"type":"history"`) || !strings.Contains(string(raw2), `started thread thr-1`) {
-		t.Fatalf("unexpected history frame: %s", raw2)
 	}
 	return conn
 }

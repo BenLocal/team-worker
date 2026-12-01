@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+# Minimal Codex app-server stand-in for stream_reconnect_test.cjs.
+import json, sys, time
+thread_id = "thr-e2e"
+turn = 0
+def emit(o):
+    sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+def text_of(params):
+    return "".join(i.get("text", "") for i in params.get("input", []) if i.get("type") == "text")
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw); mid = msg.get("id"); method = msg.get("method", ""); params = msg.get("params") or {}
+    if method == "initialize":
+        emit({"id": mid, "result": {"userAgent": "mock"}})
+    elif method in ("thread/start", "thread/resume"):
+        emit({"id": mid, "result": {"thread": {"id": thread_id}}})
+    elif method == "turn/start":
+        turn += 1; tid = f"turn-{turn}"; text = text_of(params)
+        emit({"id": mid, "result": {"turn": {"id": tid, "status": "inProgress"}}})
+        emit({"method": "turn/started", "params": {"threadId": thread_id, "turn": {"id": tid}}})
+        item = f"m{turn}"
+        emit({"method": "item/started", "params": {"threadId": thread_id, "turnId": tid, "item": {"id": item, "type": "agentMessage"}}})
+        if "slow-stream" in text:
+            for n in range(10):
+                emit({"method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": tid, "itemId": item, "delta": f"part{n} "}})
+                time.sleep(0.4)
+        else:
+            marker = "ECHO-" + str(turn) + ":" + text.splitlines()[-1][:60] if text else "ECHO"
+            emit({"method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": tid, "itemId": item, "delta": marker}})
+        emit({"method": "item/completed", "params": {"threadId": thread_id, "turnId": tid, "item": {"id": item, "type": "agentMessage"}}})
+        emit({"method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": tid, "status": "completed"}}})
+    elif method == "turn/steer":
+        emit({"id": mid, "result": {}})
+    elif method == "turn/interrupt":
+        emit({"id": mid, "result": {}})
+    elif mid is not None:
+        emit({"id": mid, "result": {}})
