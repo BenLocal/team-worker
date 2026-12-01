@@ -13,7 +13,7 @@ from pathlib import Path
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engine", required=True, choices=["claude", "codex", "pi"])
+    parser.add_argument("--engine", required=True, choices=["codex"])
     parser.add_argument("--bin-dir", default="bin")
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument(
@@ -50,16 +50,6 @@ def main():
     # No real credentials are written to the repository or printed in the report.
     sources = {
         "codex": ("CODEX_HOME", original_home / ".codex", ["config.toml", "auth.json"]),
-        "claude": (
-            "CLAUDE_CONFIG_DIR",
-            original_home / ".claude",
-            ["settings.json", ".credentials.json"],
-        ),
-        "pi": (
-            "PI_CODING_AGENT_DIR",
-            original_home / ".pi/agent",
-            ["models.json", "auth.json", "settings.json"],
-        ),
     }
     key, fallback, names = sources[args.engine]
     source = Path(os.environ.get(key, str(fallback)))
@@ -69,18 +59,7 @@ def main():
         src = source / name
         if src.is_file():
             target = isolated / name
-            if name == "settings.json":
-                config = json.loads(src.read_text())
-                allowed = (
-                    {"env", "model"}
-                    if args.engine == "claude"
-                    else {"defaultProvider", "defaultModel", "defaultThinkingLevel"}
-                )
-                target.write_text(
-                    json.dumps({k: v for k, v in config.items() if k in allowed})
-                )
-            else:
-                shutil.copyfile(src, target)
+            shutil.copyfile(src, target)
             target.chmod(0o600)
     env[key] = str(isolated)
     log = (root / "daemon.log").open("w")

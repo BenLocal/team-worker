@@ -2,8 +2,7 @@
 """Exercise built CLIs, a real daemon and child processes in isolated state.
 
 Build with make build, then run python3 scripts/verify-sessions.py --bin-dir bin.
-Optional --native-claude /path/to/claude also verifies real conversation recall;
-it uses that CLI's existing provider configuration and makes two model calls.
+Real Codex conversation recall is covered by scripts/verify-native-sessions.py.
 """
 
 import argparse
@@ -18,8 +17,6 @@ import time
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin-dir", default="bin")
-    parser.add_argument("--native-claude")
-    parser.add_argument("--backend", choices=("subprocess", "tmux"), default="subprocess")
     args = parser.parse_args()
     binaries = Path(args.bin_dir).resolve()
     with tempfile.TemporaryDirectory(prefix="tw-session-", dir="/tmp") as temp:
@@ -27,7 +24,9 @@ def main():
         env = dict(os.environ, TEAM_WORKER_DATA_DIR=str(root / "data"),
                    TEAM_WORKER_SOCKET=str(root / "daemon.sock"),
                    TEAM_WORKER_NO_AUTOSTART="1", TEAM_WORKER_AGENT_NAME="operator",
-                   TEAM_WORKER_USER="", ATTEMPT_LOG=str(root / "attempts"))
+                   TEAM_WORKER_USER="", ATTEMPT_LOG=str(root / "attempts"),
+                   # Supervisors inherit the daemon's environment, so the gate is set before it starts.
+                   TEAM_WORKER_START_BLOCKED_FILE=str(root / "provider-pending"))
         env.pop("TEAM_WORKER_RUN_ID", None)
         env.pop("TEAM_WORKER_AGENT_LEADER", None)
         log = (root / "daemon.log").open("a")
@@ -60,7 +59,7 @@ def main():
             daemon = start_daemon()
             fake_dir = root / "fake"
             fake_dir.mkdir()
-            fake = fake_dir / "claude"
+            fake = fake_dir / "codex"
             fake.write_text('''#!/bin/sh
 printf '%s\\n' "$TEAM_WORKER_RUN_ID" >> "$ATTEMPT_LOG"
 if [ "${PROOF_HOLD:-0}" = 1 ]; then
@@ -72,12 +71,14 @@ exit 7
             fake.chmod(0o755)
             marker = root / "provider-pending"
             marker.touch()
-            env["TEAM_WORKER_START_BLOCKED_FILE"] = str(marker)
             cli("team", "spawn-team", "--no-start", "proof")
-            cli("spawn", args.backend, "--team", "proof", "-n", "alice", "--cwd", str(root),
+            cli("spawn", "subprocess", "--team", "proof", "-n", "alice", "--cwd", str(root),
                 "--keepalive", "--max-restarts", "2", "--restart-delay", "20ms", "--", str(fake))
             time.sleep(0.2)
             assert not (root / "attempts").exists(), "child started before provider setup completed"
+            # Codex reports its session id only in its own files; save one as the
+            # daemon would, so the keepalive retries have a session to resume.
+            cli("session", "save", "proof", "--agent", "alice", "--client", "codex", "--session-id", "proof-session")
             marker.unlink()
 
             def attempts():
@@ -87,7 +88,7 @@ exit 7
             run_ids = attempts()
             assert len(run_ids) == len(set(run_ids)) == 3, run_ids
             saved = cli("session", "show", "proof", "--agent", "alice")
-            assert saved["sessionId"], "native session id was not persisted"
+            assert saved["sessionId"] == "proof-session", saved
             cli("agent", "resume", "proof", "alice", "--keepalive", "--env", "PROOF_HOLD=1")
             until(lambda: len(attempts()) == 4)
             stale = cli("lifecycle", "on-exit", "--team", "proof", "--agent", "alice", "--run-id", run_ids[0], "--code", "9")
@@ -103,31 +104,11 @@ exit 7
             daemon = start_daemon()
             restored = cli("session", "show", "proof", "--agent", "alice")
             assert restored["sessionId"] == saved["sessionId"], restored
-            print(f"PASS ({args.backend}): startup gate, real CLI/daemon, bounded retries, unique run ids, stale exit, stop intent, daemon restart", flush=True)
+            print("PASS: startup gate, real CLI/daemon, bounded retries, unique run ids, stale exit, stop intent, daemon restart", flush=True)
 
-            if args.native_claude:
-                workspace = root / "native"
-                workspace.mkdir()
-                cli("spawn", "subprocess", "--team", "native-proof", "-n", "leader", "--cwd", str(workspace),
-                    "--no-skip-permissions", "--task", "Remember the codeword ORBIT-PINE-729. Reply with only that codeword. Do not call tools.",
-                    "--", args.native_claude, "--tools", "")
-                until(lambda: cli("agent", "list", "native-proof")[0]["status"] == "exited", timeout=120)
-                before = cli("session", "show", "native-proof", "--agent", "leader")
-                first = cli("agent", "list", "native-proof")[0]
-                assert first.get("exitCode", 0) == 0, "native initial session failed"
-                cli("agent", "resume", "native-proof", "leader", "--task", "What was the codeword from our previous conversation? Reply with only that codeword. Do not call tools.")
-                until(lambda: cli("agent", "list", "native-proof")[0]["status"] == "exited", timeout=120)
-                after = cli("session", "show", "native-proof", "--agent", "leader")
-                second = cli("agent", "list", "native-proof")[0]
-                assert before["sessionId"] == after["sessionId"] and first["runId"] != second["runId"]
-                assert second.get("exitCode", 0) == 0, "native resume failed"
-                text = Path(second["target"]).read_text()
-                assert text.count("ORBIT-PINE-729") >= 2, "native conversation did not recall its previous codeword"
-                print("PASS: native Claude initial session, exact-id resume, conversation recall", flush=True)
         finally:
             if daemon is not None and daemon.poll() is None:
-                for team in ("proof", "native-proof"):
-                    cli("team", "cleanup", team, "--force", check=False)
+                cli("team", "cleanup", "proof", "--force", check=False)
                 daemon.terminate()
                 try:
                     daemon.wait(timeout=10)

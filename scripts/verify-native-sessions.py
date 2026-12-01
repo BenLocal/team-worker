@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Verify native conversation recall through team-worker's subprocess backend.
+"""Verify native Codex conversation recall through team-worker's subprocess backend.
 
-Uses the CLI's existing provider configuration and makes two model calls.
-Example: python3 scripts/verify-native-sessions.py --client pi -- pi --no-tools
+Uses Codex's existing provider configuration and makes two model calls.
+Example: python3 scripts/verify-native-sessions.py --client codex -- codex --skip-git-repo-check --json
 Logs remain in an isolated temporary directory for inspection.
 """
 
@@ -26,7 +26,7 @@ def native_result(client, text):
         if not isinstance(event, dict):
             continue
         kind = event.get("type")
-        if client == "codex":
+        if client == "codex":  # the only client with exact session resume
             if kind == "thread.started":
                 session_id = event["thread_id"]
             if kind == "item.completed":
@@ -35,29 +35,13 @@ def native_result(client, text):
                     answer = item.get("text", "")
                 if item.get("type") in ("command_execution", "mcp_tool_call"):
                     tools += 1
-        elif client == "pi":
-            if kind == "session":
-                session_id = event["id"]
-            if kind == "message_end":
-                message = event.get("message", {})
-                if message.get("role") == "assistant":
-                    content = message.get("content", [])
-                    answer = "".join(c.get("text", "") for c in content if c.get("type") == "text")
-                    tools += sum(c.get("type") == "toolCall" for c in content)
-        else:
-            if kind == "session":
-                session_id = event["sessionId"]
-            if kind == "final":
-                answer = event.get("text", "")
-            if kind == "tool_call":
-                tools += 1
     return session_id, answer.strip(), tools
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", default="bin")
-    parser.add_argument("--client", required=True, choices=("codex", "dsh", "pi"))
+    parser.add_argument("--client", required=True, choices=("codex",))
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -114,10 +98,6 @@ def main():
         native_id, answer, tools = native_result(args.client, text)
         assert answer == codeword and tools == 0, f"initial reply mismatch or tool use; inspect {first['target']}"
         saved = cli("session", "show", team, "--agent", "leader")
-        if args.client == "dsh" and not saved["sessionId"]:
-            assert native_id, "dsh did not emit a session id"
-            cli("session", "save", team, "--agent", "leader", "--session-id", native_id)
-            saved = cli("session", "show", team, "--agent", "leader")
         assert saved["sessionId"], "native session id was not captured"
         if native_id:
             assert saved["sessionId"] == native_id, "saved id differs from native id"
