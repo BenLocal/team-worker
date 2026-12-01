@@ -12,29 +12,25 @@ import (
 
 func TestBuiltinPrepare(t *testing.T) {
 	cases := []struct {
-		name        string
-		command     []string
-		interactive bool
-		want        []string
-		paste       bool
-		stdin       bool
+		name    string
+		command []string
+		want    []string
+		stdin   bool
 	}{
-		{"codex interactive", []string{"codex"}, true, []string{"codex", "--dangerously-bypass-approvals-and-sandbox", "P"}, false, false},
-		{"codex subprocess", []string{"codex"}, false, []string{"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "P"}, false, false},
-		{"codex subcommand kept", []string{"codex", "review"}, false, []string{"codex", "review", "--dangerously-bypass-approvals-and-sandbox", "P"}, false, false},
-		{"path to binary", []string{"/opt/bin/codex", "--model", "gpt-5"}, true,
-			[]string{"/opt/bin/codex", "--model", "gpt-5", "--dangerously-bypass-approvals-and-sandbox", "P"}, false, false},
-		{"unknown interactive", []string{"my-agent", "--x"}, true, []string{"my-agent", "--x"}, true, false},
-		{"unknown subprocess", []string{"my-agent"}, false, []string{"my-agent"}, false, true},
+		{"codex", []string{"codex"}, []string{"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "P"}, false},
+		{"codex subcommand kept", []string{"codex", "review"}, []string{"codex", "review", "--dangerously-bypass-approvals-and-sandbox", "P"}, false},
+		{"path to binary", []string{"/opt/bin/codex", "--model", "gpt-5"},
+			[]string{"/opt/bin/codex", "exec", "--model", "gpt-5", "--dangerously-bypass-approvals-and-sandbox", "P"}, false},
+		{"unknown CLI", []string{"my-agent", "--x"}, []string{"my-agent", "--x"}, true},
 	}
 	r := Registry()
 	for _, c := range cases {
-		p := r.For(c.command).Prepare(agent.Session{Command: c.command, Prompt: "P", Interactive: c.interactive, SkipPermissions: true})
-		if !slices.Equal(p.Args, c.want) || (p.Paste != "") != c.paste || (p.Stdin != "") != c.stdin {
-			t.Errorf("%s: args=%q paste=%q stdin=%q", c.name, p.Args, p.Paste, p.Stdin)
+		p := r.For(c.command).Prepare(agent.Session{Command: c.command, Prompt: "P", SkipPermissions: true})
+		if !slices.Equal(p.Args, c.want) || (p.Stdin != "") != c.stdin {
+			t.Errorf("%s: args=%q stdin=%q", c.name, p.Args, p.Stdin)
 		}
 	}
-	codex := r.For([]string{"codex"}).Prepare(agent.Session{Command: []string{"codex"}, Prompt: "P", Interactive: true})
+	codex := r.For([]string{"codex"}).Prepare(agent.Session{Command: []string{"codex"}, Prompt: "P"})
 	if slices.Contains(codex.Args, "--dangerously-bypass-approvals-and-sandbox") {
 		t.Errorf("skip-permissions off still added the flag: %q", codex.Args)
 	}
@@ -42,17 +38,6 @@ func TestBuiltinPrepare(t *testing.T) {
 		if got := r.For([]string{name}).Name(); got != "generic" {
 			t.Errorf("%s: adapter %s, want the generic fallback", name, got)
 		}
-	}
-}
-
-func TestBuiltinStartupScreens(t *testing.T) {
-	r := Registry()
-	keys := func(cmd, screen string) string { return strings.Join(r.For([]string{cmd}).StartupKeys(screen), "+") }
-	if k := keys("codex", "do you trust the contents of this directory?\npress enter to continue"); k != "Enter" {
-		t.Errorf("codex trust: %q", k)
-	}
-	if k := keys("codex", "welcome\n> "); k != "" {
-		t.Errorf("plain screen: %q", k)
 	}
 }
 
@@ -85,15 +70,12 @@ keys = ["n", "Enter"]
 	if a.Name() != "aider" || !strings.HasSuffix(a.Source(), "aider.toml") {
 		t.Fatalf("adapter: %s from %s", a.Name(), a.Source())
 	}
-	p := a.Prepare(agent.Session{Command: []string{"aider", "--no-git"}, Prompt: "P", Interactive: true, SkipPermissions: true})
+	p := a.Prepare(agent.Session{Command: []string{"aider", "--no-git"}, Prompt: "P", SkipPermissions: true})
 	if !slices.Equal(p.Args, []string{"aider", "--no-git", "--yes-always", "--message", "P"}) {
 		t.Errorf("args: %q", p.Args)
 	}
 	if !p.Env.NoInherit || !slices.Equal(p.Env.Pass, []string{"PATH", "HOME"}) || p.Env.Set["AIDER_MODEL"] != "${MODEL}" {
 		t.Errorf("env: %+v", p.Env)
-	}
-	if k := a.StartupKeys("open documentation url for more info? (y/n)"); !slices.Equal(k, []string{"n", "Enter"}) {
-		t.Errorf("startup: %q", k)
 	}
 }
 
@@ -120,9 +102,6 @@ OPENAI_BASE_URL = "https://gateway.internal/v1"
 	if p.Env.Set["OPENAI_BASE_URL"] == "" || !slices.Contains(p.Env.Unset, "OPENAI_ORG_ID") {
 		t.Errorf("env: %+v", p.Env)
 	}
-	if len(a.StartupKeys("trust the contents of this directory press enter to continue")) == 0 {
-		t.Error("inherited startup rules lost")
-	}
 	// The built-in itself is unchanged.
 	if Registry().For([]string{"codex"}).Prepare(agent.Session{Command: []string{"codex"}}).Env.Set["OPENAI_BASE_URL"] != "" {
 		t.Error("extending modified the built-in adapter")
@@ -131,12 +110,12 @@ OPENAI_BASE_URL = "https://gateway.internal/v1"
 
 func TestInvalidAdapters(t *testing.T) {
 	cases := map[string]string{
-		"no match":      `prompt = "arg"`,
-		"bad prompt":    "match = [\"x\"]\nprompt = \"flagged\"",
-		"bad env name":  "match = [\"x\"]\n[env]\n\"BAD-NAME\" = \"1\"",
-		"unknown key":   "match = [\"x\"]\npromt = \"arg\"",
-		"bad extends":   `extends = "nope"`,
-		"empty startup": "match = [\"x\"]\n[[startup]]\nkeys = [\"Enter\"]",
+		"no match":     `prompt = "arg"`,
+		"bad prompt":   "match = [\"x\"]\nprompt = \"flagged\"",
+		"bad env name": "match = [\"x\"]\n[env]\n\"BAD-NAME\" = \"1\"",
+		"unknown key":  "match = [\"x\"]\npromt = \"arg\"",
+		"bad extends":  `extends = "nope"`,
+		"paste prompt": "match = [\"x\"]\nprompt = \"paste\"",
 	}
 	for name, body := range cases {
 		dir := t.TempDir()
@@ -148,7 +127,7 @@ func TestInvalidAdapters(t *testing.T) {
 }
 
 func TestCodexHooksAreOptIn(t *testing.T) {
-	s := agent.Session{Command: []string{"codex"}, Prompt: "P", Interactive: true, Team: "demo", AgentName: "bob",
+	s := agent.Session{Command: []string{"codex"}, Prompt: "P", Team: "demo", AgentName: "bob",
 		WorkerBin: "/opt/tw/team-worker"}
 	if args := Registry().For(s.Command).Prepare(s).Args; slices.Contains(args, "--dangerously-bypass-hook-trust") {
 		t.Fatalf("codex hooks must be off by default: %q", args)
@@ -186,5 +165,28 @@ func TestCodexNoDaemonRemainsARootOption(t *testing.T) {
 		if count != 1 {
 			t.Fatalf("duplicated subcommand: %q", plan.Args)
 		}
+	}
+}
+
+// TestTmuxEraKeysAreIgnored keeps adapter files written for the removed tmux
+// backend loading: their keys are accepted and have no effect.
+func TestTmuxEraKeysAreIgnored(t *testing.T) {
+	dir := t.TempDir()
+	writeAdapter(t, dir, "old.toml", `
+extends = "codex"
+prompt_tmux = "paste"
+nudge = false
+ask_user = true
+[[startup]]
+all = ["trust"]
+keys = ["Enter"]
+`)
+	r, err := Load(dir)
+	if err != nil {
+		t.Fatalf("an old adapter file no longer loads: %v", err)
+	}
+	p := r.For([]string{"codex"}).Prepare(agent.Session{Command: []string{"codex"}, Prompt: "P"})
+	if !slices.Equal(p.Args, []string{"codex", "exec", "P"}) {
+		t.Fatalf("args: %q", p.Args)
 	}
 }

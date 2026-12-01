@@ -98,7 +98,7 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 		}
 		nativeCommand, clientName, nativeID, err = agent.StartSessionCommand(req.Command)
 		if req.ResumeID != "" {
-			nativeCommand, err = agent.ResumeCommand(req.Command, req.ResumeID, false)
+			nativeCommand, err = agent.ResumeCommand(req.Command, req.ResumeID)
 			nativeID = req.ResumeID
 		}
 		if err != nil {

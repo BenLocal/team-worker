@@ -15,12 +15,8 @@ var codexSubcommands = []string{"exec", "e", "review", "resume", "fork", "cloud"
 func codex() agent.Def {
 	return agent.Def{
 		Name: "codex", Names: []string{"codex", "codex-cli"},
-		SkipArgs:   []string{"--dangerously-bypass-approvals-and-sandbox"},
-		TmuxPrompt: arg, BatchPrompt: arg,
-		Startup: []agent.StartupRule{
-			{All: []string{"press enter to continue", "trust the contents of this directory"}, Keys: []string{"Enter"}},
-			{All: []string{"press enter to continue", "update available", "skip"}, Keys: []string{"Enter"}},
-		},
+		SkipArgs: []string{"--dangerously-bypass-approvals-and-sandbox"},
+		Prompt:   arg,
 		// Codex runs only trusted hooks. Hooks passed with -c need
 		// --dangerously-bypass-hook-trust, so they stay off until an
 		// adapter sets hooks = true (see docs/agents.md).
@@ -34,7 +30,7 @@ func codex() agent.Def {
 			if noDaemon {
 				args = slices.DeleteFunc(args, func(arg string) bool { return arg == "--no-daemon" })
 			}
-			if !s.Interactive && !(len(args) > 1 && slices.Contains(codexSubcommands, args[1])) {
+			if !(len(args) > 1 && slices.Contains(codexSubcommands, args[1])) {
 				args = slices.Insert(args, 1, "exec")
 			}
 			if noDaemon {

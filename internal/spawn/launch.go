@@ -102,8 +102,8 @@ func Build(opts Options) (Built, error) {
 
 	plan := opts.Adapter.Prepare(agent.Session{
 		Command: opts.Command, Prompt: opts.Prompt,
-		Interactive: false, SkipPermissions: opts.SkipPermissions,
-		Team: opts.Team, AgentName: opts.Agent, Leader: opts.IsLeader,
+		SkipPermissions: opts.SkipPermissions,
+		Team:            opts.Team, AgentName: opts.Agent, Leader: opts.IsLeader,
 		WorkerBin: opts.WorkerBin, StateDir: opts.RunDir,
 	})
 	env, err := ComposeEnv(EnvSpec{

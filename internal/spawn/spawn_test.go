@@ -151,11 +151,9 @@ func TestBuildUsesAdapterAndChecksCommand(t *testing.T) {
 // fileAdapter is a test adapter that asks spawn to write one support file.
 type fileAdapter struct{ path string }
 
-func (fileAdapter) Name() string                { return "files" }
-func (fileAdapter) Source() string              { return "test" }
-func (fileAdapter) Match([]string) bool         { return true }
-func (fileAdapter) StartupKeys(string) []string { return nil }
-func (fileAdapter) Nudge() bool                 { return false }
+func (fileAdapter) Name() string        { return "files" }
+func (fileAdapter) Source() string      { return "test" }
+func (fileAdapter) Match([]string) bool { return true }
 func (f fileAdapter) Prepare(s agent.Session) agent.Plan {
 	return agent.Plan{Args: s.Command, Files: []agent.File{{Path: f.path, Content: []byte("ext")}}}
 }

@@ -25,27 +25,19 @@ type Def struct {
 	// SkipArgs and SkipEnv turn off the CLI's tool approvals.
 	SkipArgs []string
 	SkipEnv  map[string]string
-	// NoAskArgs keep the CLI from opening a question menu at its terminal,
-	// unless an adapter that extends it sets ask_user = true.
-	NoAskArgs   []string
-	TmuxPrompt  PromptMode
-	BatchPrompt PromptMode
-	Env         EnvPlan
-	Startup     []StartupRule
+	Prompt   PromptMode
+	Env      EnvPlan
 	// Adjust rewrites the arguments, e.g. Codex's exec subcommand.
 	Adjust func(args []string, s Session) []string
 	// Hooks adds the arguments that install team-worker hooks; HooksOn says
 	// whether they are installed by default.
 	Hooks   func(args []string, s Session, p *Plan) []string
 	HooksOn bool
-	// NoNudge turns off terminal reminders where typing into the pane is unsafe.
-	NoNudge bool
 }
 
 func (d Def) cli() *cli {
-	c := &cli{name: d.Name, source: "builtin", tmuxPrompt: d.TmuxPrompt, batchPrompt: d.BatchPrompt, env: d.Env,
-		adjust: d.Adjust, hooks: d.Hooks, hooksOn: d.HooksOn, noNudge: d.NoNudge,
-		names: d.Names, skipArgs: d.SkipArgs, skipEnv: d.SkipEnv, noAskArgs: d.NoAskArgs, startup: d.Startup}
+	c := &cli{name: d.Name, source: "builtin", prompt: d.Prompt, env: d.Env, adjust: d.Adjust, hooks: d.Hooks,
+		hooksOn: d.HooksOn, names: d.Names, skipArgs: d.SkipArgs, skipEnv: d.SkipEnv}
 	// clone gives the adapter its own slices and maps, so changing one
 	// adapter never reaches the definition or another adapter.
 	return c.clone()
@@ -96,20 +88,19 @@ type file struct {
 	SkipPermissions    []string          `toml:"skip_permissions"`
 	SkipPermissionsEnv map[string]string `toml:"skip_permissions_env"`
 	Prompt             string            `toml:"prompt"`
-	PromptTmux         string            `toml:"prompt_tmux"`
 	PromptSubprocess   string            `toml:"prompt_subprocess"`
 	Inherit            *bool             `toml:"inherit"`
 	Pass               []string          `toml:"pass"`
 	Unset              []string          `toml:"unset"`
 	Env                map[string]string `toml:"env"`
-	Startup            []StartupRule     `toml:"startup"`
 	// Hooks switches a built-in adapter's team-worker hooks on or off.
 	Hooks *bool `toml:"hooks"`
-	// Nudge set to false stops the daemon from typing reminders into the pane.
-	Nudge *bool `toml:"nudge"`
-	// AskUser set to true lets the CLI open question menus at its terminal,
-	// for an agent someone watches; by default they are disabled.
-	AskUser *bool `toml:"ask_user"`
+	// These keys only applied to the removed tmux backend. Older adapter
+	// files keep loading; the values are ignored.
+	PromptTmux string           `toml:"prompt_tmux"`
+	Startup    []map[string]any `toml:"startup"`
+	Nudge      *bool            `toml:"nudge"`
+	AskUser    *bool            `toml:"ask_user"`
 }
 
 var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -168,36 +159,22 @@ func (f file) build(path string, defs []Def) (*cli, error) {
 	if f.SkipPermissionsEnv != nil {
 		c.skipEnv = f.SkipPermissionsEnv
 	}
-	for _, m := range []struct {
-		value  string
-		target []*PromptMode
-	}{
-		{f.Prompt, []*PromptMode{&c.tmuxPrompt, &c.batchPrompt}},
-		{f.PromptTmux, []*PromptMode{&c.tmuxPrompt}},
-		{f.PromptSubprocess, []*PromptMode{&c.batchPrompt}},
-	} {
-		if m.value == "" {
+	// prompt_subprocess is the older name of prompt and wins when both are set.
+	for _, value := range []string{f.Prompt, f.PromptSubprocess} {
+		if value == "" {
 			continue
 		}
-		mode, err := ParsePromptMode(m.value)
+		mode, err := ParsePromptMode(value)
 		if err != nil {
 			return nil, err
 		}
-		for _, t := range m.target {
-			*t = mode
-		}
+		c.prompt = mode
 	}
 	if f.Hooks != nil {
 		if *f.Hooks && c.hooks == nil {
 			return nil, fmt.Errorf("hooks = true needs extends with a built-in adapter that has hooks (codex)")
 		}
 		c.hooksOn = *f.Hooks
-	}
-	if f.Nudge != nil {
-		c.noNudge = !*f.Nudge
-	}
-	if f.AskUser != nil {
-		c.askUser = *f.AskUser
 	}
 	if f.Inherit != nil {
 		c.env.NoInherit = !*f.Inherit
@@ -217,13 +194,6 @@ func (f file) build(path string, defs []Def) (*cli, error) {
 			}
 		}
 	}
-	for _, r := range f.Startup {
-		if len(r.Keys) == 0 || (len(r.All) == 0 && len(r.Any) == 0) {
-			return nil, fmt.Errorf("every [[startup]] rule needs keys and at least one of all or any")
-		}
-	}
-	// User rules are checked before the inherited ones.
-	c.startup = append(f.Startup, c.startup...)
 	return c, nil
 }
 
@@ -235,8 +205,7 @@ func keys(m map[string]string) []string {
 	return out
 }
 
-// generic handles any other CLI: no permission flags, prompt pasted into
-// the terminal or fed on stdin.
+// generic handles any other CLI: no permission flags, prompt fed on stdin.
 func generic() *cli {
-	return &cli{name: "generic", source: "builtin", tmuxPrompt: PromptMode{Kind: "paste"}, batchPrompt: PromptMode{Kind: "stdin"}}
+	return &cli{name: "generic", source: "builtin", prompt: PromptMode{Kind: "stdin"}}
 }

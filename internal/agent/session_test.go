@@ -8,24 +8,22 @@ import (
 func TestResumeUsesExactSessionAndKeepsModel(t *testing.T) {
 	for _, tt := range []struct {
 		command, want []string
-		interactive   bool
 	}{
-		{[]string{"codex", "--model", "chosen"}, []string{"codex", "resume", "exact", "--model", "chosen"}, true},
-		{[]string{"codex", "--model", "chosen"}, []string{"codex", "exec", "resume", "exact", "--model", "chosen"}, false},
-		{[]string{"codex", "-c", "model=exec"}, []string{"codex", "resume", "exact", "-c", "model=exec"}, true},
-		{[]string{"codex", "exec", "resume", "old", "--last", "--model", "m"}, []string{"codex", "exec", "resume", "exact", "--model", "m"}, false},
+		{[]string{"codex", "--model", "chosen"}, []string{"codex", "exec", "resume", "exact", "--model", "chosen"}},
+		{[]string{"codex", "-c", "model=exec"}, []string{"codex", "exec", "resume", "exact", "-c", "model=exec"}},
+		{[]string{"codex", "exec", "resume", "old", "--last", "--model", "m"}, []string{"codex", "exec", "resume", "exact", "--model", "m"}},
 	} {
-		got, err := ResumeCommand(tt.command, "exact", tt.interactive)
+		got, err := ResumeCommand(tt.command, "exact")
 		if err != nil || !reflect.DeepEqual(got, tt.want) {
 			t.Fatalf("%v: %v %v", tt.command, got, err)
 		}
 	}
 	for _, unsupported := range []string{"custom", "claude", "dsh"} {
-		if _, err := ResumeCommand([]string{unsupported}, "exact", true); err == nil {
+		if _, err := ResumeCommand([]string{unsupported}, "exact"); err == nil {
 			t.Fatalf("%s: unsupported CLI silently started a new session", unsupported)
 		}
 	}
-	if _, err := ResumeCommand([]string{"codex"}, "", true); err == nil {
+	if _, err := ResumeCommand([]string{"codex"}, ""); err == nil {
 		t.Fatal("missing session silently resumed latest")
 	}
 }

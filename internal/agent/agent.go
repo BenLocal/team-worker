@@ -1,7 +1,7 @@
-// Package agent knows how each agent CLI is started: its permission flags,
-// how it takes the first prompt, the environment it needs and the startup
-// screens to answer. Built-in adapters cover common CLIs; TOML files in
-// ~/.team-worker/agents add new CLIs or adjust built-in ones.
+// Package agent knows how an agent CLI is started on the subprocess backend:
+// its permission flags, how it takes the first prompt and the environment it
+// needs. The built-in adapter covers Codex; TOML files in ~/.team-worker/agents
+// add other CLIs or adjust the built-in one.
 package agent
 
 import (
@@ -14,11 +14,8 @@ import (
 // Session describes one agent start.
 type Session struct {
 	// Command is the agent command as given; Command[0] is the executable.
-	Command []string
-	Prompt  string
-	// Interactive is true for the tmux backend, where the CLI keeps running
-	// in a visible terminal; subprocess agents run their prompt and exit.
-	Interactive     bool
+	Command         []string
+	Prompt          string
 	SkipPermissions bool
 	// Team, AgentName and Leader identify the agent for adapters that install
 	// team-worker hooks; WorkerBin is the team-worker binary those hooks run.
@@ -33,9 +30,7 @@ type Session struct {
 // Plan is how to run one session.
 type Plan struct {
 	Args []string
-	// Paste is typed into the tmux pane once the CLI is ready.
-	Paste string
-	// Stdin is fed to a subprocess agent.
+	// Stdin is fed to the agent.
 	Stdin string
 	Env   EnvPlan
 	// Files are written before the agent starts, e.g. an extension the CLI loads.
@@ -64,55 +59,26 @@ type Agent interface {
 	Source() string
 	Match(command []string) bool
 	Prepare(s Session) Plan
-	// StartupKeys returns the tmux keys that answer a startup screen, or nil.
-	// screen is the pane text in lower case.
-	StartupKeys(screen string) []string
-	// Nudge reports whether the daemon may type message reminders into the
-	// agent's terminal while it waits at its input prompt.
-	Nudge() bool
 }
 
 // PromptMode is how a CLI takes its first prompt.
 type PromptMode struct {
-	Kind  string   // "arg", "flag", "paste" or "stdin"
+	Kind  string   // "arg", "flag" or "stdin"
 	Flags []string // for "flag": the arguments before the prompt, e.g. ["--print", "-p"]
 }
 
-// ParsePromptMode reads "arg", "flag:<flags>", "paste" or "stdin";
-// <flags> may hold several space-separated arguments.
+// ParsePromptMode reads "arg", "flag:<flags>" or "stdin"; <flags> may hold
+// several space-separated arguments.
 func ParsePromptMode(s string) (PromptMode, error) {
 	switch {
-	case s == "arg" || s == "paste" || s == "stdin":
+	case s == "arg" || s == "stdin":
 		return PromptMode{Kind: s}, nil
+	case s == "paste":
+		return PromptMode{}, fmt.Errorf("prompt mode paste needed the removed tmux backend; use stdin")
 	case strings.HasPrefix(s, "flag:") && strings.TrimSpace(s[len("flag:"):]) != "":
 		return PromptMode{Kind: "flag", Flags: strings.Fields(s[len("flag:"):])}, nil
 	}
-	return PromptMode{}, fmt.Errorf("invalid prompt mode %q: use arg, flag:<name>, paste or stdin", s)
-}
-
-// StartupRule presses Keys when the screen contains every string in All
-// and at least one string from each group in Any.
-type StartupRule struct {
-	All  []string   `toml:"all"`
-	Any  [][]string `toml:"any"`
-	Keys []string   `toml:"keys"`
-}
-
-func (r StartupRule) matches(screen string) bool {
-	if len(r.All) == 0 && len(r.Any) == 0 {
-		return false
-	}
-	for _, s := range r.All {
-		if !strings.Contains(screen, strings.ToLower(s)) {
-			return false
-		}
-	}
-	for _, group := range r.Any {
-		if !slices.ContainsFunc(group, func(s string) bool { return strings.Contains(screen, strings.ToLower(s)) }) {
-			return false
-		}
-	}
-	return true
+	return PromptMode{}, fmt.Errorf("invalid prompt mode %q: use arg, flag:<name> or stdin", s)
 }
 
 // cli is the adapter both built-in definitions and TOML files describe.
@@ -122,11 +88,8 @@ type cli struct {
 	names    []string // executable basenames this adapter handles
 	skipArgs []string
 	skipEnv  map[string]string
-	// tmuxPrompt and batchPrompt are the prompt modes for the tmux and subprocess backends.
-	tmuxPrompt  PromptMode
-	batchPrompt PromptMode
-	env         EnvPlan
-	startup     []StartupRule
+	prompt   PromptMode
+	env      EnvPlan
 	// adjust lets a built-in adapter rewrite the arguments, e.g. Codex's exec subcommand.
 	adjust func(args []string, s Session) []string
 	// hooks adds the arguments that install team-worker hooks; nil when the
@@ -134,14 +97,6 @@ type cli struct {
 	// adapter can switch them on or off.
 	hooks   func(args []string, s Session, p *Plan) []string
 	hooksOn bool
-	// noNudge turns off terminal reminders for CLIs where typing into the
-	// pane is unsafe.
-	noNudge bool
-	// noAskArgs keep the CLI from opening a question menu at its terminal:
-	// spawned agents run unattended, so a menu stops them until someone
-	// answers in the pane. askUser (an adapter's ask_user = true) keeps it.
-	noAskArgs []string
-	askUser   bool
 }
 
 func (c *cli) Name() string   { return c.name }
@@ -158,9 +113,6 @@ func (c *cli) Prepare(s Session) Plan {
 	for k, v := range c.env.Set {
 		env.Set[k] = v
 	}
-	if !c.askUser {
-		args = append(args, c.noAskArgs...)
-	}
 	if s.SkipPermissions {
 		args = append(args, c.skipArgs...)
 		for k, v := range c.skipEnv {
@@ -174,18 +126,12 @@ func (c *cli) Prepare(s Session) Plan {
 	if c.hooks != nil && c.hooksOn && s.WorkerBin != "" && s.Team != "" && s.AgentName != "" {
 		args = c.hooks(args, s, &p)
 	}
-	mode := c.batchPrompt
-	if s.Interactive {
-		mode = c.tmuxPrompt
-	}
 	if s.Prompt != "" {
-		switch mode.Kind {
+		switch c.prompt.Kind {
 		case "arg":
 			args = append(args, s.Prompt)
 		case "flag":
-			args = append(append(args, mode.Flags...), s.Prompt)
-		case "paste":
-			p.Paste = s.Prompt
+			args = append(append(args, c.prompt.Flags...), s.Prompt)
 		case "stdin":
 			p.Stdin = s.Prompt
 		}
@@ -194,24 +140,11 @@ func (c *cli) Prepare(s Session) Plan {
 	return p
 }
 
-func (c *cli) Nudge() bool { return !c.noNudge }
-
-func (c *cli) StartupKeys(screen string) []string {
-	for _, r := range c.startup {
-		if r.matches(screen) {
-			return r.Keys
-		}
-	}
-	return nil
-}
-
 // clone copies an adapter so a TOML file can extend it without changing the original.
 func (c *cli) clone() *cli {
 	cp := *c
 	cp.names = slices.Clone(c.names)
 	cp.skipArgs = slices.Clone(c.skipArgs)
-	cp.noAskArgs = slices.Clone(c.noAskArgs)
-	cp.startup = slices.Clone(c.startup)
 	cp.skipEnv = map[string]string{}
 	for k, v := range c.skipEnv {
 		cp.skipEnv[k] = v

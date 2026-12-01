@@ -49,7 +49,7 @@ AIDER_MODEL = "${TEAM_AIDER_MODEL}"
 | `flag:<参数>` | 先加上这些参数，再接提示词。可以写多个，用空格分开，例如 `flag:--print -p` |
 | `stdin` | 从标准输入传入 |
 
-**文件里有拼错的字段，或者有不认识的字段，都会直接报错**，不会被悄悄忽略。
+**文件里有拼错的字段，或者有不认识的字段，都会直接报错**，不会被悄悄忽略。旧版本里只对 tmux 后端有效的 `prompt_tmux`、`[[startup]]`、`nudge`、`ask_user` 仍然能读，但不再起作用；`prompt = "paste"` 不再支持，改用 `stdin`。`prompt_subprocess` 是 `prompt` 的旧名字，同时写时以它为准。
 
 ### 在内置适配器基础上调整
 

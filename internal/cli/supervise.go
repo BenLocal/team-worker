@@ -233,7 +233,7 @@ func (a *app) supervise(ctx context.Context, team, name, runID string, command [
 		if !waitRetry(ctx, delay) {
 			return nil
 		}
-		native, err := agent.ResumeCommand(session.Command, session.SessionID, false)
+		native, err := agent.ResumeCommand(session.Command, session.SessionID)
 		if err != nil {
 			return err
 		}
@@ -280,7 +280,7 @@ func (a *app) supervise(ctx context.Context, team, name, runID string, command [
 			return err
 		}
 		plan := registry.For(session.Command).Prepare(agent.Session{Command: native, Prompt: "Resume your saved conversation. Re-check task ownership before continuing.\n" + contextText,
-			Interactive: false, SkipPermissions: session.SkipPermissions, Team: team, AgentName: name,
+			SkipPermissions: session.SkipPermissions, Team: team, AgentName: name,
 			Leader: config.IdentityFromEnv().IsLeader, WorkerBin: workerBinary(), StateDir: filepath.Join(config.DataDir(), "run")})
 		for _, file := range plan.Files {
 			if err := os.MkdirAll(filepath.Dir(file.Path), 0o700); err != nil {

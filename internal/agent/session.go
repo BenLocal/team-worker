@@ -34,8 +34,9 @@ func StartSessionCommand(command []string) ([]string, string, string, error) {
 	return slices.Clone(command), client, id, nil
 }
 
-// ResumeCommand never falls back to a directory's latest conversation.
-func ResumeCommand(command []string, id string, interactive bool) ([]string, error) {
+// ResumeCommand never falls back to a directory's latest conversation. The
+// result runs non-interactively (codex exec resume).
+func ResumeCommand(command []string, id string) ([]string, error) {
 	if SessionClient(command) == "" {
 		return nil, fmt.Errorf("CLI does not support session resume")
 	}
@@ -58,9 +59,5 @@ func ResumeCommand(command []string, id string, interactive bool) ([]string, err
 			rest = append(rest, arg)
 		}
 	}
-	prefix := []string{command[0]}
-	if !interactive {
-		prefix = append(prefix, "exec")
-	}
-	return append(append(prefix, "resume", id), rest...), nil
+	return append([]string{command[0], "exec", "resume", id}, rest...), nil
 }

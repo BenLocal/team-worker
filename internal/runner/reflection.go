@@ -77,7 +77,7 @@ func Reflect(ctx context.Context, cfg model.ReflectionConfig, prompt string) (st
 			}
 		}
 	}
-	if plan.Paste != "" || len(plan.Args) == 0 {
+	if len(plan.Args) == 0 {
 		return "", fmt.Errorf("reflection requires a batch-capable adapter")
 	}
 	// Reflection never receives a member's coordination identity or hooks.
