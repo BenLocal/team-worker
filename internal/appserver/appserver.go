@@ -6,11 +6,13 @@ package appserver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,9 +34,16 @@ const (
 	ActivityBlocked = "blocked"
 
 	maxBufferBytes = 256 << 10
-	rpcTimeout     = 60 * time.Second
-	subBufSize     = 128
+	// maxStdoutLine and maxStderrLine bound one buffered line; longer lines are dropped.
+	maxStdoutLine = 8 << 20
+	maxStderrLine = 1 << 20
+	// outputDrainTimeout bounds how long waitLoop waits for buffered output after exit.
+	outputDrainTimeout = 2 * time.Second
+	subBufSize         = 128
 )
+
+// rpcTimeout bounds one JSON-RPC exchange with app-server; a var so tests can shorten it.
+var rpcTimeout = 60 * time.Second
 
 // Event is pushed to live stream subscribers (such as the web board).
 type Event struct {
@@ -117,33 +126,50 @@ func (m *Manager) Start(ctx context.Context, cfg StartConfig) (*Instance, error)
 	if err != nil {
 		return nil, fmt.Errorf("open app-server stdin: %w", err)
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		return nil, fmt.Errorf("open app-server stdout: %w", err)
+	// Own the stdout/stderr pipes instead of using StdoutPipe: cmd.Wait would
+	// close those read ends as soon as the process exits, dropping output the
+	// read loops have not consumed yet.
+	var parentFiles, childFiles []*os.File
+	closeFiles := func(files []*os.File) {
+		for _, f := range files {
+			_ = f.Close()
+		}
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
+	fail := func(err error) (*Instance, error) {
 		_ = stdin.Close()
-		return nil, fmt.Errorf("open app-server stderr: %w", err)
+		closeFiles(parentFiles)
+		closeFiles(childFiles)
+		return nil, err
 	}
+	stdout, stdoutW, err := os.Pipe()
+	if err != nil {
+		return fail(fmt.Errorf("open app-server stdout: %w", err))
+	}
+	parentFiles, childFiles = append(parentFiles, stdout), append(childFiles, stdoutW)
+	stderr, stderrW, err := os.Pipe()
+	if err != nil {
+		return fail(fmt.Errorf("open app-server stderr: %w", err))
+	}
+	parentFiles, childFiles = append(parentFiles, stderr), append(childFiles, stderrW)
+	cmd.Stdout, cmd.Stderr = stdoutW, stderrW
 
 	var logFile *os.File
 	if cfg.LogPath != "" {
 		logFile, err = os.OpenFile(cfg.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
-			_ = stdin.Close()
-			return nil, fmt.Errorf("open agent log: %w", err)
+			return fail(fmt.Errorf("open agent log: %w", err))
 		}
 	}
 
 	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
 		if logFile != nil {
 			_ = logFile.Close()
 		}
-		return nil, fmt.Errorf("start codex app-server: %w", err)
+		return fail(fmt.Errorf("start codex app-server: %w", err))
 	}
+	// The child holds its own copies of the write ends; closing ours lets the
+	// read loops see EOF once the child (and anything inheriting them) exits.
+	closeFiles(childFiles)
 
 	team, agentName := cfg.Team, cfg.Agent
 	if team == "" && agentName == "" {
@@ -175,10 +201,18 @@ func (m *Manager) Start(ctx context.Context, cfg StartConfig) (*Instance, error)
 		itemMeta:        map[string]map[string]any{},
 		done:            make(chan struct{}),
 		activity:        ActivityWaiting,
+		outputs:         parentFiles,
 	}
 
-	go inst.readLoop(stdout)
-	go inst.readStderr(stderr)
+	inst.readers.Add(2)
+	go func() {
+		defer inst.readers.Done()
+		inst.readLoop(stdout)
+	}()
+	go func() {
+		defer inst.readers.Done()
+		inst.readStderr(stderr)
+	}()
 	go inst.waitLoop()
 
 	initCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
@@ -342,6 +376,10 @@ type Instance struct {
 	intentional atomic.Bool
 	exited      atomic.Bool
 	done        chan struct{}
+	// readers tracks readLoop and readStderr; outputs are the read ends they
+	// consume, closed by waitLoop.
+	readers sync.WaitGroup
+	outputs []*os.File
 
 	mu                  sync.Mutex
 	threadID            string
@@ -552,6 +590,10 @@ func (i *Instance) SendMessage(ctx context.Context, text string) error {
 	if !i.Alive() {
 		return errors.New("codex app-server is not running")
 	}
+	// Bound the whole send (steer plus a possible turn/start fallback) so a
+	// hung app-server cannot block callers such as the deliverer or nudger.
+	ctx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	defer cancel()
 	i.mu.Lock()
 	threadID := i.threadID
 	turnID := i.activeTurnID
@@ -582,6 +624,9 @@ func (i *Instance) SendMessage(ctx context.Context, text string) error {
 				ThreadID: threadID, TurnID: turnID, Role: "user", Kind: "steer", Content: text,
 			})
 			return nil
+		}
+		if ctx.Err() != nil {
+			return err
 		}
 		// If the turn finished right before steer landed, fall through to turn/start.
 	}
@@ -620,6 +665,8 @@ func (i *Instance) Interrupt(ctx context.Context) error {
 	if !i.Alive() {
 		return errors.New("codex app-server is not running")
 	}
+	ctx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	defer cancel()
 	i.mu.Lock()
 	threadID := i.threadID
 	turnID := i.activeTurnID
@@ -782,21 +829,18 @@ func (i *Instance) respondServerRequest(id json.RawMessage, result any) {
 }
 
 func (i *Instance) readLoop(r io.Reader) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64<<10), 8<<20)
-	for scanner.Scan() {
-		line := scanner.Bytes()
+	err := readLines(r, maxStdoutLine, func(line []byte) {
 		if len(line) == 0 {
-			continue
+			return
 		}
 		var msg rpcMessage
 		if json.Unmarshal(line, &msg) != nil {
-			continue
+			return
 		}
 		// Server-initiated request (has both id and method).
 		if msg.Method != "" && len(msg.ID) > 0 && string(msg.ID) != "null" {
 			i.handleServerRequest(msg)
-			continue
+			return
 		}
 		// Response to a client request (has id, no method).
 		if msg.Method == "" && len(msg.ID) > 0 && string(msg.ID) != "null" {
@@ -804,34 +848,99 @@ func (i *Instance) readLoop(r io.Reader) {
 			if json.Unmarshal(msg.ID, &id) == nil {
 				i.mu.Lock()
 				ch := i.pending[id]
+				delete(i.pending, id)
 				i.mu.Unlock()
 				if ch != nil {
-					ch <- rpcResponse{Result: msg.Result, Error: msg.Error}
+					// ch is buffered and removed from pending, so this is the only send.
+					select {
+					case ch <- rpcResponse{Result: msg.Result, Error: msg.Error}:
+					default:
+					}
 				}
 			}
-			continue
+			return
 		}
 		// Notification.
 		if msg.Method != "" {
 			i.handleNotification(msg)
 		}
+	}, func(n int) {
+		i.appendOutput(fmt.Sprintf("[app-server] dropped oversized stdout line (%d bytes)\n", n))
+	})
+	// os.ErrClosed means waitLoop closed the pipe after its drain timeout.
+	if err != nil && !errors.Is(err, os.ErrClosed) {
+		i.appendOutput(fmt.Sprintf("[app-server] stdout read failed: %v\n", err))
 	}
 }
 
 func (i *Instance) readStderr(r io.Reader) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 16<<10), 1<<20)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+	_ = readLines(r, maxStderrLine, func(line []byte) {
+		text := strings.TrimSpace(string(line))
+		if text != "" {
+			i.appendOutput("[stderr] " + text + "\n")
+		}
+	}, func(n int) {
+		i.appendOutput(fmt.Sprintf("[app-server] dropped oversized stderr line (%d bytes)\n", n))
+	})
+}
+
+// readLines calls fn for each newline-terminated line of r (without the
+// newline) until EOF. Lines longer than max are discarded and reported to
+// tooLong, so the pipe keeps draining instead of stalling the child.
+func readLines(r io.Reader, max int, fn func([]byte), tooLong func(int)) error {
+	br := bufio.NewReaderSize(r, 64<<10)
+	var line []byte
+	size, dropped := 0, false
+	for {
+		chunk, err := br.ReadSlice('\n')
+		size += len(chunk)
+		if !dropped {
+			if size > max+1 {
+				dropped, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
-		i.appendOutput("[stderr] " + line + "\n")
+		if size > 0 {
+			if dropped {
+				tooLong(size)
+			} else {
+				fn(bytes.TrimRight(line, "\r\n"))
+			}
+		}
+		line, size, dropped = line[:0], 0, false
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
 	}
 }
 
 func (i *Instance) waitLoop() {
 	err := i.cmd.Wait()
+	// Let the read loops drain what the process wrote before exiting. A
+	// grandchild may still hold the write ends, so the wait is bounded.
+	readersDone := make(chan struct{})
+	go func() {
+		i.readers.Wait()
+		close(readersDone)
+	}()
+	select {
+	case <-readersDone:
+	case <-time.After(outputDrainTimeout):
+		for _, f := range i.outputs {
+			_ = f.Close()
+		}
+		<-readersDone
+	}
+	for _, f := range i.outputs {
+		_ = f.Close()
+	}
 	exitCode := 0
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -1433,8 +1542,10 @@ func (i *Instance) setItemMeta(itemID string, meta map[string]any) {
 	if itemID == "" {
 		return
 	}
+	// Store a copy: the caller broadcasts meta to subscribers, and
+	// item/completed later writes into the stored map.
 	i.mu.Lock()
-	i.itemMeta[itemID] = meta
+	i.itemMeta[itemID] = maps.Clone(meta)
 	i.mu.Unlock()
 }
 

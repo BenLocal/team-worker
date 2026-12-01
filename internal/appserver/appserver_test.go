@@ -53,8 +53,15 @@ for raw in sys.stdin:
         for item in params.get("input", []):
             if item.get("type") == "text":
                 text += item.get("text", "")
+        if "hang-turn" in text:
+            continue
         emit({"id": mid, "result": {"turn": {"id": active_turn, "status": "inProgress"}}})
         emit({"method": "turn/started", "params": {"threadId": thread_id, "turn": {"id": active_turn, "status": "inProgress"}}})
+        if "exit-after-burst" in text:
+            for n in range(500):
+                emit({"method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": active_turn, "itemId": "mb", "delta": "burst line %d\n" % n}})
+            emit({"method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": active_turn, "itemId": "mb", "delta": "final-marker"}})
+            sys.exit(0)
         if "stay-busy" in text:
             emit({"method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": active_turn, "itemId": "m1", "delta": "working..."}})
         else:
