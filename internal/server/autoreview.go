@@ -318,13 +318,14 @@ Answer with exactly one JSON object and nothing after it:
 }
 
 // reviewCommand is the reviewer's argv: TEAM_WORKER_AUTO_REVIEW_COMMAND split
-// on spaces, by default claude -p with no tools and no saved session. The
-// review only reads the prompt; tools would let text the team wrote steer
-// the model into reading files on the daemon's machine.
+// on spaces, by default a one-off `codex exec` that reads the prompt from
+// stdin in a read-only sandbox and saves no session. The review only reads
+// the prompt; write access would let text the team wrote steer the model
+// into changing files on the daemon's machine.
 func reviewCommand(model string) []string {
 	argv := strings.Fields(os.Getenv("TEAM_WORKER_AUTO_REVIEW_COMMAND"))
 	if len(argv) == 0 {
-		argv = []string{"claude", "-p", "--tools", "", "--no-session-persistence"}
+		argv = []string{"codex", "--no-daemon", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral"}
 	}
 	if model != "" {
 		argv = append(argv, "--model", model)

@@ -350,7 +350,7 @@ func TestRunReviewCommandPassesPromptAndModel(t *testing.T) {
 		t.Fatalf("argv %v", got)
 	}
 	t.Setenv("TEAM_WORKER_AUTO_REVIEW_COMMAND", "")
-	if got := reviewCommand("m"); !slices.Equal(got, []string{"claude", "-p", "--tools", "", "--no-session-persistence", "--model", "m"}) {
+	if got := reviewCommand("m"); !slices.Equal(got, []string{"codex", "--no-daemon", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--model", "m"}) {
 		t.Fatalf("default argv %v", got)
 	}
 }
