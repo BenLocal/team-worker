@@ -94,16 +94,14 @@ codex:
 
 Magpie 还支持 `drain`、`cheap`、`expiring` 等路由方式，但 `team-worker-ops` 的校验不接受它们，写进文件会导致启动失败；需要时在 Magpie 里用 `magpie group set <id> routing=…` 设置。
 
-### claude、codex：默认模型
+### codex：默认模型
 
 | 字段 | 说明 |
 | --- | --- |
-| `claude.model` | Claude Code 的模型，`<供应商 id>/<模型>` 或 `group/<id>`。**dsh 也用这个模型** |
-| `claude.effort` | 推理强度：`low`、`medium`、`high`、`xhigh`、`max` |
-| `codex.model` | Codex 的模型；不写时沿用 `claude.model` |
+| `codex.model` | Codex 的模型，`<供应商 id>/<模型>` 或 `group/<id>`；不写时 Codex 保持 Magpie 里现有的模型 |
 | `codex.effort` | Codex 推理强度：`minimal`、`low`、`medium`、`high`、`xhigh` |
 
-环境变量 `TEAM_WORKER_MODEL` 有值时优先于 `claude.model`（同样作用于 dsh，以及没写 `codex.model` 时的 Codex）。`claude.model` 和 `TEAM_WORKER_MODEL` 都为空时，各 Agent 保持 Magpie 里现有的模型。Pi 等其他 Agent 不由这个文件设置，用 `magpie <agent> <模型>` 单独设。
+旧文件里的 `claude` 段已不再使用，启动时只打印警告并忽略。
 
 ## 导入时做了什么
 

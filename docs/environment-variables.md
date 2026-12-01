@@ -91,7 +91,6 @@ team-worker 读取 Agent CLI 的会话和用量文件时，按这些变量找目
 
 | 变量 | 作用 | 默认值 |
 |---|---|---|
-| `TEAM_WORKER_MODEL` | Magpie 模型路由，优先于 `providers.yaml` 的 `claude.model`；入口脚本把解析结果写回这个变量 | `providers.yaml` 的配置 |
 | `LLM_API_BASE` | 默认 `providers.yaml` 里 OpenAI 兼容网关的地址（`url_env`） | 无，使用默认配置时必须提供 |
 
 ### 服务开关
@@ -163,7 +162,7 @@ Dockerfile 用 ENV 设好、一般不需要改的变量：
 | `TEAM_WORKER_CONFIG_DIR` | 配置目录，从中挂载 `providers.yaml`、`skills.yaml`、`prompt.yaml`、`mcp.yaml`、`plugin.yaml`，以及可选的 `env.yaml`、`gitconfig` | `docker/magpie-config` |
 | `TEAM_WORKER_PROVIDERS_FILE`、`TEAM_WORKER_SKILLS_FILE`、`TEAM_WORKER_PROMPT_FILE` 等 | 宿主机上的单个配置文件，优先于配置目录里的同名文件 | 配置目录里的文件 |
 
-`start` 会把宿主机上已设置的以下变量原样传进容器：`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、`TEAM_WORKER_MODEL`、`TEAM_WORKER_WEB_URL`、`TEAM_WORKER_API_KEY`、`TEAM_WORKER_HTTP_ADDR`、`TEAM_WORKER_MAGPIE_SESSION_LOGIN`、`TEAM_WORKER_DESKTOP` 和各代理变量。`TEAM_WORKER_DIND=1` 时以 privileged、systemd 模式启动。Magpie 接管模型路由时，入口脚本会清掉 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL`。
+`start` 会把宿主机上已设置的以下变量原样传进容器：`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、`TEAM_WORKER_WEB_URL`、`TEAM_WORKER_API_KEY`、`TEAM_WORKER_HTTP_ADDR`、`TEAM_WORKER_MAGPIE_SESSION_LOGIN`、`TEAM_WORKER_DESKTOP` 和各代理变量。`TEAM_WORKER_DIND=1` 时以 privileged、systemd 模式启动。Magpie 接管模型路由时，入口脚本会清掉 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL`。
 
 ## 镜像构建参数
 

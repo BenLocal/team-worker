@@ -21,12 +21,7 @@ fi
 workspace=$(git rev-parse --show-toplevel)
 cd "$workspace"
 # Apply the file on every start, including docker start on an existing container.
-TEAM_WORKER_MODEL=$(team-worker-ops magpie \
-    "${TEAM_WORKER_PROVIDERS_FILE:-/etc/team-worker/providers.yaml}")
-export TEAM_WORKER_MODEL
-if [[ -n $TEAM_WORKER_MODEL ]]; then
-    unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL ANTHROPIC_MODEL
-fi
+team-worker-ops magpie "${TEAM_WORKER_PROVIDERS_FILE:-/etc/team-worker/providers.yaml}"
 # Keep the browser sign-in stable on the same home volume.
 key_file="$HOME/.config/magpie/web.key"
 mkdir -p "$(dirname "$key_file")"

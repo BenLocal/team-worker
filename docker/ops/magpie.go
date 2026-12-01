@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,19 +43,16 @@ var pendingPath = "/tmp/team-worker-provider-pending"
 func magpieCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "magpie PROVIDERS_FILE",
-		Short: "Apply providers.yaml to Magpie and print the Claude model",
+		Short: "Apply providers.yaml to Magpie",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			model, err := configureMagpie(args[0], environMap(), runMagpie)
+			err := configureMagpie(args[0], environMap(), runMagpie)
 			if errors.Is(err, errYAML) {
 				// YAML parse errors quote their input, which may contain a provider key.
 				return exitError{code: 1, msg: "Magpie setup failed; check the format, models and credential environment variables in providers.yaml."}
 			}
 			if err != nil {
 				return failWith("Magpie setup failed: ", err)
-			}
-			if model != "" {
-				fmt.Println(model)
 			}
 			return nil
 		},
@@ -85,7 +81,6 @@ func runMagpie(args ...string) error {
 type magpieConfig struct {
 	providers []map[string]any
 	groups    []map[string]any
-	claude    map[string]any
 	codex     map[string]any
 }
 
@@ -121,7 +116,12 @@ func validateProviders(raw any, env map[string]string) (magpieConfig, error) {
 	if !ok {
 		return c, errors.New("providers.yaml must be a YAML object")
 	}
-	if !keysWithin(config, "providers", "groups", "claude", "codex") {
+	if _, present := config["claude"]; present {
+		// Only Codex runs in the image now; an old file must not stop the container.
+		fmt.Fprintln(os.Stderr, "warning: providers.yaml claude section is no longer used; set codex.model instead")
+		delete(config, "claude")
+	}
+	if !keysWithin(config, "providers", "groups", "codex") {
 		return c, errors.New("providers.yaml contains unknown top-level fields")
 	}
 	for _, key := range []string{"providers", "groups"} {
@@ -238,23 +238,6 @@ func validateProviders(raw any, env map[string]string) (magpieConfig, error) {
 			return c, errors.New(`group stays must be a string, e.g. stays: "off"`)
 		}
 	}
-	c.claude = map[string]any{}
-	if v, present := config["claude"]; present {
-		m, isMap := asMap(v)
-		if !isMap || !keysWithin(m, "model", "effort") {
-			return c, errors.New("claude supports only the model and effort fields")
-		}
-		c.claude = m
-	}
-	if _, isString := stringOr(c.claude, "model", ""); !isString {
-		return c, errors.New("claude.model must be a string")
-	}
-	if v, present := c.claude["effort"]; present {
-		efforts := map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
-		if s, isString := v.(string); !isString || !efforts[s] {
-			return c, errors.New("unsupported claude.effort")
-		}
-	}
 	c.codex = map[string]any{}
 	if v, present := config["codex"]; present {
 		m, isMap := asMap(v)
@@ -286,20 +269,20 @@ func isList(v any) bool {
 	return ok
 }
 
-// configureMagpie applies providers and groups through the magpie CLI and
-// returns the Claude model it selected, or "" when none is configured.
-func configureMagpie(path string, env map[string]string, magpie func(...string) error) (string, error) {
+// configureMagpie applies providers, groups and Codex's model through the
+// magpie CLI.
+func configureMagpie(path string, env map[string]string, magpie func(...string) error) error {
 	raw, err := loadYAML(path)
 	if err != nil {
-		return "", err
+		return err
 	}
 	c, err := validateProviders(raw, env)
 	if err != nil {
-		return "", err
+		return err
 	}
 	saved, err := readJSONFile(filepath.Join(configHome(), "magpie/providers.json"))
 	if err != nil {
-		return "", err
+		return err
 	}
 	existing := agentIDs(saved["providers"], "id")
 	var pending []string
@@ -339,69 +322,24 @@ func configureMagpie(path string, env map[string]string, magpie func(...string) 
 			err = magpie(append([]string{"provider", "add", id, "id=" + id}, options...)...)
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
 		fmt.Fprintf(os.Stderr, "configured Magpie provider: %s\n", id)
 	}
 	if err := setModelAPIs(c.providers); err != nil {
-		return "", err
+		return err
 	}
 	for _, entry := range c.groups {
 		routing, _ := stringOr(entry, "routing", "order")
 		stays, _ := stringOr(entry, "stays", "off")
 		id := entry["id"].(string)
 		if err := magpie("group", "add", id, "models="+joinModels(entry["models"]), "routing="+routing, "stays="+stays); err != nil {
-			return "", err
+			return err
 		}
 		fmt.Fprintf(os.Stderr, "configured Magpie group: %s\n", id)
 	}
-	model := env["TEAM_WORKER_MODEL"]
-	if model == "" {
-		model, _ = stringOr(c.codex, "model", "")
-	}
-	if model == "" {
-		model, _ = stringOr(c.claude, "model", "")
-	}
-	if model == "" {
-		if model, err = magpieClaudeModel(); err != nil {
-			return "", err
-		}
-	}
-	// A model Magpie cannot apply now, e.g. on a provider turned off in its
-	// panel or out of quota, only warns: failing here would stop the
-	// container and restart it into the same failure. The agents keep the
-	// models Magpie already gives them.
-	if model != "" {
-		_, claudeInstalled := exec.LookPath("claude")
-		if len(c.claude) > 0 || claudeInstalled == nil {
-			if err := magpie("claude", model); err != nil {
-				fmt.Fprintf(os.Stderr, "warning: cannot set Claude's model to %s (%v); Claude keeps its current model\n", model, err)
-				if model, err = magpieClaudeModel(); err != nil {
-					return "", err
-				}
-			} else if effort, ok := c.claude["effort"].(string); ok {
-				if err := magpie("claude", "effort", effort); err != nil {
-					fmt.Fprintf(os.Stderr, "warning: cannot set Claude's effort to %s (%v)\n", effort, err)
-				}
-			}
-		}
-	}
-	if model != "" {
-		if _, err := exec.LookPath("dsh"); err == nil {
-			// dsh workers share the leader's model; Magpie writes every dsh profile.
-			if err := magpie("dsh", model); err != nil {
-				fmt.Fprintf(os.Stderr, "warning: cannot set dsh's model to %s (%v)\n", model, err)
-			}
-		}
-		if err := trustWorkspace(); err != nil {
-			return "", err
-		}
-	}
-	// Codex uses codex.model, or else the configured default model.
+	// Codex keeps the model Magpie already gives it when codex.model is unset.
 	codexModel, _ := stringOr(c.codex, "model", "")
-	if codexModel == "" {
-		codexModel = model
-	}
 	if _, err := exec.LookPath("codex"); err == nil && codexModel != "" {
 		if err := magpie("codex", codexModel); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: cannot set Codex's model to %s (%v); Codex keeps its current model\n", codexModel, err)
@@ -413,13 +351,13 @@ func configureMagpie(path string, env map[string]string, magpie func(...string) 
 	}
 	if len(pending) > 0 {
 		if err := os.WriteFile(pendingPath, []byte(strings.Join(pending, ", ")), 0o644); err != nil {
-			return "", err
+			return err
 		}
 		fmt.Fprintln(os.Stderr, "waiting for API keys: "+strings.Join(pending, ", "))
 	} else if err := os.Remove(pendingPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return err
 	}
-	return model, nil
+	return nil
 }
 
 // setModelAPIs writes each provider's model_api into Magpie's modelAPIs
@@ -475,22 +413,6 @@ func setModelAPIs(providers []map[string]any) error {
 	return nil
 }
 
-// magpieClaudeModel returns the model Magpie gives Claude now, or "" when
-// Claude does not go through the Magpie gateway.
-func magpieClaudeModel() (string, error) {
-	settings, err := readJSONFile(filepath.Join(homeDir(), ".claude/settings.json"))
-	if err != nil {
-		return "", err
-	}
-	settingsEnv, _ := asMap(settings["env"])
-	base, _ := settingsEnv["ANTHROPIC_BASE_URL"].(string)
-	if !strings.HasPrefix(base, "http://127.0.0.1:3425") {
-		return "", nil
-	}
-	model, _ := settings["model"].(string)
-	return model, nil
-}
-
 func joinModels(v any) string {
 	items, _ := v.([]any)
 	models := make([]string, len(items))
@@ -498,41 +420,4 @@ func joinModels(v any) string {
 		models[i] = item.(string)
 	}
 	return strings.Join(models, ",")
-}
-
-// trustWorkspace lets an explicitly mounted Git workspace start on a
-// configured API model without the first-run sign-in or trust screens.
-func trustWorkspace() error {
-	path := filepath.Join(homeDir(), ".claude.json")
-	state, err := readJSONFile(path)
-	if err != nil {
-		return err
-	}
-	state["hasCompletedOnboarding"] = true
-	projects, ok := asMap(state["projects"])
-	if !ok {
-		projects = map[string]any{}
-		state["projects"] = projects
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	project, ok := asMap(projects[cwd])
-	if !ok {
-		project = map[string]any{}
-		projects[cwd] = project
-	}
-	project["hasTrustDialogAccepted"] = true
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(state); err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0o600)
 }

@@ -17,7 +17,6 @@ usage() {
 可选环境变量：TEAM_WORKER_IMAGE、TEAM_WORKER_CONTAINER、TEAM_WORKER_ENV_FILE
 Web 端口：TEAM_WORKER_WEB_PORT（默认 8080）；TEAM_WORKER_WEB_BIND（默认 127.0.0.1）
 访问地址：TEAM_WORKER_WEB_URL（例如 http://192.0.2.10:8080，无末尾斜线）
-模型路由：TEAM_WORKER_MODEL（例如 group/coding；留空沿用 Codex 配置）
 二进制：TEAM_WORKER_BIN_DIR（默认仓库的 bin/docker；目录里有 team-worker 时只读挂载并优先使用）
 配置目录：TEAM_WORKER_CONFIG_DIR（默认 docker/magpie-config；可另含 env.yaml、gitconfig）
 启动配置：TEAM_WORKER_PROVIDERS_FILE（宿主机 providers.yaml 路径）
@@ -121,7 +120,7 @@ case "$action" in
                 --tmpfs /run --tmpfs /tmp:mode=1777 \
                 --mount "type=volume,source=${NAME}-docker,target=/var/lib/docker")
         fi
-        for var in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL TEAM_WORKER_MODEL TEAM_WORKER_WEB_URL \
+        for var in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL TEAM_WORKER_WEB_URL \
             TEAM_WORKER_API_KEY TEAM_WORKER_HTTP_ADDR \
             TEAM_WORKER_MAGPIE_SESSION_LOGIN TEAM_WORKER_DESKTOP \
             MIRROR_HTTP_PROXY HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy ALL_PROXY all_proxy; do

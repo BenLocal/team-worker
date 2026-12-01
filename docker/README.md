@@ -103,7 +103,6 @@ team-workerd 由第一条 CLI 命令自动拉起，日志写到 home 卷里的 `
 | `LLM_API_BASE` | 默认 `providers.yaml` 的 OpenAI 兼容网关地址 |
 | `TEAM_WORKER_API_KEY` | 覆盖并保存到 SQLite 的共享 Web / CLI HTTP Key；默认自动生成 |
 | `TEAM_WORKER_HTTP_ADDR` | daemon 的 HTTP 监听地址，镜像默认 `127.0.0.1:8082`，内置 Nginx 路由依赖它；`TEAM_WORKER_BOARD`、`TEAM_WORKER_BOARD_LINKS`、`TEAM_WORKER_WEB_BASE_PATH` 同样由镜像设好，一般不用改 |
-| `TEAM_WORKER_MODEL` | Magpie 模型路由，优先于 `providers.yaml` 的 `claude.model` |
 | `TEAM_WORKER_DIND` | 设为 `1` 启用 Docker in Docker（systemd 模式） |
 | `TEAM_WORKER_MASKING` | 默认在 home 卷首次启动时打开 Magpie 的 Privacy masking（发给模型供应商的密钥、密码、token 换成占位符）；之后在 Magpie 里关掉会保持关闭。设为 `0` 跳过 |
 | `TEAM_WORKER_DESKTOP` | 默认 `1`，启动虚拟桌面供 agent-desktop 操作（见下文《虚拟桌面》）；设为 `0` 不启动 |
