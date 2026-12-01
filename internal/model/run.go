@@ -1,6 +1,27 @@
 package model
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
+
+// BackendAppServer runs agents through isolated codex app-server processes.
+const BackendAppServer = "app-server"
+
+// ValidateBackend normalizes a backend name and rejects removed backends such
+// as tmux. An empty backend defaults to BackendAppServer.
+func ValidateBackend(backend string) (string, error) {
+	switch backend {
+	case "", BackendAppServer:
+		return BackendAppServer, nil
+	case "subprocess":
+		return "subprocess", nil
+	case "tmux":
+		return "", fmt.Errorf("tmux backend is no longer supported; agents run via codex app-server")
+	default:
+		return "", fmt.Errorf("unknown backend %q: use app-server or subprocess", backend)
+	}
+}
 
 // EnvLayer is one named source of environment variables. Values may use
 // ${NAME} to take a variable from the caller's environment.
@@ -152,6 +173,3 @@ type ProfileTest struct {
 	Stdout     string   `json:"stdout"`
 	Stderr     string   `json:"stderr"`
 }
-
-// TmuxSession names the tmux session that holds a team's agent windows.
-func TmuxSession(team string) string { return "team-worker-" + team }

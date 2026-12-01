@@ -84,15 +84,15 @@ func (a *app) spawnCmd() *cobra.Command {
 	var noSkip bool
 	var profileName, taskFile string
 	cmd := &cobra.Command{
-		Use:   "spawn [tmux|subprocess] [-- COMMAND ARGS...]",
+		Use:   "spawn [app-server|subprocess] [-- COMMAND ARGS...]",
 		Short: "Start an agent with its identity, workspace and task",
-		Long: "Start an agent CLI (default: claude) for a team member. The agent gets the TEAM_WORKER_*\n" +
+		Long: "Start a Codex app-server agent (default: codex) for a team member. The agent gets the TEAM_WORKER_*\n" +
 			"identity variables, its own workspace directory and a first prompt with its task and the\n" +
 			"coordination protocol. Put the agent command after --, e.g.\n" +
-			"  team-worker spawn tmux --team demo -n alice --task \"...\" -- codex --model gpt-5",
+			"  team-worker spawn --team demo -n alice --task \"...\" -- codex --model gpt-5",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			req.Backend = "tmux"
+			req.Backend = model.BackendAppServer
 			before := args
 			if dash := cmd.ArgsLenAtDash(); dash >= 0 {
 				before, req.Command = args[:dash], args[dash:]
@@ -104,10 +104,11 @@ func (a *app) spawnCmd() *cobra.Command {
 			default:
 				return a.fail(fmt.Errorf("unexpected arguments %q; put the agent command after --", before[1:]))
 			}
-			if req.Backend != "tmux" && req.Backend != "subprocess" {
-				return a.fail(fmt.Errorf("unknown backend '%s': use tmux or subprocess "+
-					"(put the agent command after --)", req.Backend))
+			backend, err := model.ValidateBackend(req.Backend)
+			if err != nil {
+				return a.fail(err)
 			}
+			req.Backend = backend
 			if req.Team == "" {
 				req.Team = config.IdentityFromEnv().TeamName
 			}
@@ -117,7 +118,6 @@ func (a *app) spawnCmd() *cobra.Command {
 			if req.Name == "" {
 				req.Name = "agent-" + store.NewAgentID()[:6]
 			}
-			var err error
 			if req.EnvLayers, err = envFlagLayer(envPairs); err != nil {
 				return a.fail(err)
 			}
@@ -214,11 +214,7 @@ func printSpawned(w io.Writer, team string, res model.SpawnResult) {
 	fmt.Fprintf(w, "OK Spawned '%s' (%s, id: %s)\n", res.AgentName, res.Backend, res.AgentID)
 	fmt.Fprintf(w, "  Workspace: %s\n", res.Workspace)
 	printWorktrees(w, res.Workspaces)
-	if res.Backend == "tmux" {
-		fmt.Fprintf(w, "  Watch: tmux attach -t %s\n", model.TmuxSession(team))
-	} else {
-		fmt.Fprintf(w, "  Log: %s\n", res.Target)
-	}
+	fmt.Fprintf(w, "  Log: %s\n", res.Target)
 }
 
 func printWorktrees(w io.Writer, list []model.Workspace) {

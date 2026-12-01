@@ -18,7 +18,6 @@ import (
 	"github.com/benlocal/team-worker/internal/client"
 	"github.com/benlocal/team-worker/internal/config"
 	"github.com/benlocal/team-worker/internal/model"
-	"github.com/benlocal/team-worker/internal/spawn"
 	"github.com/benlocal/team-worker/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -163,19 +162,13 @@ func (a *app) supervise(ctx context.Context, team, name, runID, paste string, co
 		go watchStopWithChanges(childCtx, watchDone, cancelChild,
 			func() (model.Agent, error) { return c.GetAgent(ctx, team, name) },
 			c.Changes, runID)
-		readyCtx, readyCancel := context.WithCancel(ctx)
 		waitDone := make(chan error, 1)
 		go func() {
 			waitDone <- child.Wait()
-			readyCancel()
 		}()
-		if session.Backend == "tmux" {
-			spawn.WaitReady(readyCtx, rec.Target, registry.For(session.Command), paste)
-		}
 		waitErr := <-waitDone
 		close(watchDone)
 		cancelChild()
-		readyCancel()
 		code = childExitCode(waitErr)
 		// A cancelled supervisor records its exit in the deferred report.
 		if ctx.Err() != nil {
@@ -241,7 +234,7 @@ func (a *app) supervise(ctx context.Context, team, name, runID, paste string, co
 		if !waitRetry(ctx, delay) {
 			return nil
 		}
-		native, err := agent.ResumeCommand(session.Command, session.SessionID, session.Backend == "tmux")
+		native, err := agent.ResumeCommand(session.Command, session.SessionID, false)
 		if err != nil {
 			return err
 		}
@@ -257,7 +250,7 @@ func (a *app) supervise(ctx context.Context, team, name, runID, paste string, co
 			return err
 		}
 		plan := registry.For(session.Command).Prepare(agent.Session{Command: native, Prompt: "Resume your saved conversation. Re-check task ownership before continuing.\n" + contextText,
-			Interactive: session.Backend == "tmux", SkipPermissions: session.SkipPermissions, Team: team, AgentName: name,
+			Interactive: false, SkipPermissions: session.SkipPermissions, Team: team, AgentName: name,
 			Leader: config.IdentityFromEnv().IsLeader, WorkerBin: workerBinary(), StateDir: filepath.Join(config.DataDir(), "run")})
 		for _, file := range plan.Files {
 			if err := os.MkdirAll(filepath.Dir(file.Path), 0o700); err != nil {

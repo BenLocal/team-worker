@@ -49,7 +49,7 @@ func (s *Store) StartHarness(ctx context.Context, team string, in StartHarnessIn
 		return model.HarnessRun{}, invalidf("Harness goal must not be empty")
 	}
 	if in.CLI == "" {
-		in.CLI = "claude"
+		in.CLI = "codex"
 	}
 	if in.AgentCount == 0 {
 		in.AgentCount = 3

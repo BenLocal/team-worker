@@ -118,7 +118,7 @@ func (a *app) launchCmd() *cobra.Command {
 			if err != nil {
 				return a.fail(err)
 			}
-			teamName, launched, backend, failed := out.Team, out.Agents, out.Backend, out.Status == "partial"
+			teamName, launched, failed := out.Team, out.Agents, out.Status == "partial"
 			a.emit(out, func(w io.Writer) {
 				fmt.Fprintf(w, "Team '%s' launched from template '%s'\n\n", teamName, out.Template)
 				tw := newTable(w, "AGENT", "STATUS", "WORKSPACE")
@@ -131,9 +131,6 @@ func (a *app) launchCmd() *cobra.Command {
 				}
 				tw.Flush()
 				fmt.Fprintln(w)
-				if backend == "tmux" {
-					fmt.Fprintf(w, "Watch:  tmux attach -t %s\n", model.TmuxSession(teamName))
-				}
 				fmt.Fprintf(w, "Board:  team-worker board show %s   (web: team-worker board serve)\n", teamName)
 			})
 			if failed {
@@ -145,7 +142,7 @@ func (a *app) launchCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.StringVarP(&goal, "goal", "g", "", "Goal filled into the template's {goal}")
 	f.StringVarP(&teamName, "team", "t", "", "Team name (default: <template>-<random>)")
-	f.StringVarP(&backend, "backend", "b", "", "Override the template backend: tmux or subprocess")
+	f.StringVarP(&backend, "backend", "b", "", "Override the template backend: app-server or subprocess")
 	f.StringVar(&promptFile, "team-prompt-file", "", "Team instructions every agent receives in its first prompt")
 	f.StringVar(&cwd, "cwd", "", "Working directory for every agent (default: one workspace per agent)")
 	f.BoolP("workspace", "w", false, "Give every agent a git worktree (of --repo, else the current directory's repository)")

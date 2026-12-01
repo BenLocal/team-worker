@@ -79,7 +79,7 @@ func (a *app) harnessStartCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.StringVarP(&in.Goal, "goal", "g", "", "What the run should achieve (required)")
 	f.StringVarP(&team, "team", "t", "default", "Team name")
-	f.StringVarP(&in.CLI, "cli", "c", "claude", "Agent CLI for the role agents")
+	f.StringVarP(&in.CLI, "cli", "c", "codex", "Agent CLI for the role agents")
 	f.IntVarP(&in.AgentCount, "agents", "n", 3, "Number of executors")
 	f.IntVar(&in.MaxAttempts, "max-attempts", 2, "Execute/verify attempts before a failed evaluation fails the run")
 	cmd.MarkFlagRequired("goal")
@@ -435,7 +435,7 @@ func (a *app) harnessConductCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVarP(&in.Goal, "goal", "g", "", "Start a new run with this goal when none is running")
-	f.StringVarP(&in.CLI, "cli", "c", "claude", "Agent CLI for a new run")
+	f.StringVarP(&in.CLI, "cli", "c", "codex", "Agent CLI for a new run")
 	f.IntVarP(&in.AgentCount, "agents", "n", 3, "Number of executors for a new run")
 	f.IntVar(&in.MaxAttempts, "max-attempts", 2, "Execute/verify attempts for a new run")
 	f.DurationVar(&poll, "poll", 5*time.Second, "How often the daemon checks the run")

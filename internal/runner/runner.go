@@ -14,19 +14,22 @@ import (
 
 	"github.com/benlocal/team-worker/internal/agent"
 	"github.com/benlocal/team-worker/internal/agent/builtin"
+	"github.com/benlocal/team-worker/internal/appserver"
 	"github.com/benlocal/team-worker/internal/client"
 	"github.com/benlocal/team-worker/internal/config"
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/proc"
 	"github.com/benlocal/team-worker/internal/spawn"
 	"github.com/benlocal/team-worker/internal/store"
+	"github.com/benlocal/team-worker/internal/transcript"
 )
 
 // Env is what starting agents takes from the daemon: its API, called in
-// process, its data directory and the team-worker CLI the agents' hooks and
-// supervisors run.
+// process, its data directory, the app-server manager and the team-worker CLI.
 type Env struct {
 	Client       *client.Client
+	AppServer    *appserver.Manager
+	Transcripts  *transcript.Store
 	DataDir      string
 	WorkerBin    string
 	LockPersonal func(model.MemoryIdentity) func()
@@ -64,6 +67,14 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 	if req.AgentType == "" {
 		req.AgentType = "general-purpose"
 	}
+	backend, err := model.ValidateBackend(req.Backend)
+	if err != nil {
+		return Result{}, err
+	}
+	req.Backend = backend
+	if len(req.Command) == 0 {
+		req.Command = []string{"codex"}
+	}
 	registry, err := builtin.Load(config.AgentsDir())
 	if err != nil {
 		return Result{}, err
@@ -75,17 +86,23 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 	if req.RestartDelay == 0 {
 		req.RestartDelay = time.Second
 	}
-	if req.KeepAlive && agent.SessionClient(req.Command) == "" {
-		return Result{}, fmt.Errorf("keepalive is not supported by this CLI")
-	}
 	req.RunID = store.NewAgentID()
-	nativeCommand, clientName, nativeID, err := agent.StartSessionCommand(req.Command)
-	if req.ResumeID != "" {
-		nativeCommand, err = agent.ResumeCommand(req.Command, req.ResumeID, req.Backend == "tmux")
-		nativeID = req.ResumeID
-	}
-	if err != nil {
-		return Result{}, err
+
+	nativeCommand := req.Command
+	clientName := "codex"
+	nativeID := req.ResumeID
+	if req.Backend != model.BackendAppServer {
+		if req.KeepAlive && agent.SessionClient(req.Command) == "" {
+			return Result{}, fmt.Errorf("keepalive is not supported by this CLI")
+		}
+		nativeCommand, clientName, nativeID, err = agent.StartSessionCommand(req.Command)
+		if req.ResumeID != "" {
+			nativeCommand, err = agent.ResumeCommand(req.Command, req.ResumeID, false)
+			nativeID = req.ResumeID
+		}
+		if err != nil {
+			return Result{}, err
+		}
 	}
 
 	team, err := c.GetTeam(ctx, req.Team)
@@ -166,18 +183,23 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 	if req.PlanRequired {
 		identity["TEAM_WORKER_PLAN_MODE_REQUIRED"] = "1"
 	}
+	logPath := config.AgentLogPath(dataDir, req.Team, req.Name)
 	options := spawn.Options{
 		Backend: req.Backend, Command: nativeCommand, RunID: req.RunID, KeepAlive: req.KeepAlive, Adapter: adapter, Team: req.Team, Agent: req.Name,
 		Prompt: prompt, Cwd: cwd, SkipPermissions: req.SkipPerms, IsLeader: req.Name == leader,
 		EnvLayers: req.EnvLayers, Identity: identity, WorkerBin: e.WorkerBin,
-		RunDir: filepath.Join(dataDir, "run"), LogPath: config.AgentLogPath(dataDir, req.Team, req.Name),
+		RunDir: filepath.Join(dataDir, "run"), LogPath: logPath,
 	}
 	built, err := spawn.Build(options)
 	if err != nil {
 		return Result{}, err
 	}
+	adapterLabel := adapter.Name() + " (" + adapter.Source() + ")"
+	if req.Backend == model.BackendAppServer {
+		adapterLabel = "codex (app-server)"
+	}
 	result := Result{Backend: req.Backend, AgentName: req.Name, AgentID: req.AgentID, Workspace: cwd,
-		Command: req.Command, Adapter: adapter.Name() + " (" + adapter.Source() + ")", Workspaces: workspacesOf(planned)}
+		Command: req.Command, Adapter: adapterLabel, Workspaces: workspacesOf(planned)}
 	if req.DryRun {
 		result.Status = "dry-run"
 		result.Args = HidePrompt(built.Plan.Args, prompt)
@@ -209,6 +231,12 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 			return Result{}, err
 		}
 	}
+	stopExisting := func(a model.Agent) error {
+		if e.AppServer != nil && a.Backend == model.BackendAppServer {
+			_ = e.AppServer.Stop(a.Team+"/"+a.Name, a.RunID)
+		}
+		return proc.Stop(a)
+	}
 	if existing, err := c.GetAgent(ctx, req.Team, req.Name); err == nil && isRunning(existing) {
 		if !req.Replace {
 			return Result{}, fmt.Errorf(
@@ -218,15 +246,14 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 		if _, err := c.RequestAgentStop(ctx, req.Team, req.Name, existing.RunID); err != nil {
 			return Result{}, err
 		}
-		if err := proc.Stop(existing); err != nil {
+		if err := stopExisting(existing); err != nil {
 			return Result{}, fmt.Errorf("stop running agent '%s': %w", req.Name, err)
 		}
 		if _, err := c.AgentExitedRun(ctx, req.Team, req.Name, existing.RunID, 0); err != nil {
 			return Result{}, err
 		}
 	} else if err == nil {
-		// A pane kept open after a failed start; the new instance replaces it.
-		if err := proc.Stop(existing); err != nil {
+		if err := stopExisting(existing); err != nil {
 			return Result{}, err
 		}
 		if _, err := c.AgentExitedRun(ctx, req.Team, req.Name, existing.RunID, existing.ExitCode); err != nil {
@@ -255,7 +282,7 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 	}
 
 	rec := model.Agent{Team: req.Team, Name: req.Name, AgentID: req.AgentID, RunID: req.RunID, Backend: req.Backend,
-		Command: req.Command, Cwd: cwd, Nudge: req.Backend == "tmux" && adapter.Nudge()}
+		Command: req.Command, Cwd: cwd, Nudge: req.Backend == model.BackendAppServer}
 	if _, err := c.RegisterAgent(ctx, rec); err != nil {
 		return Result{}, err
 	}
@@ -272,35 +299,114 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 		}
 		return Result{}, err
 	}
-	if clientName != "" {
-		keys := append([]string{}, req.RequiredEnvKeys...)
-		for _, layer := range req.EnvLayers {
-			for key := range layer.Set {
-				keys = append(keys, key)
-			}
+
+	keys := append([]string{}, req.RequiredEnvKeys...)
+	for _, layer := range req.EnvLayers {
+		for key := range layer.Set {
+			keys = append(keys, key)
 		}
-		sort.Strings(keys)
-		session := model.Session{Team: req.Team, Agent: req.Name, User: req.User, RunID: req.RunID, Client: clientName,
-			SessionID: nativeID, Source: "launch", Cwd: cwd, Command: req.Command, Backend: req.Backend,
-			SkipPermissions: req.SkipPerms, KeepAlive: req.KeepAlive, MaxRestarts: req.MaxRestarts,
-			RestartDelayMillis: req.RestartDelay.Milliseconds(), EnvKeys: keys}
-		if _, err := c.SaveSession(ctx, session); err != nil {
+	}
+	sort.Strings(keys)
+
+	sessionBase := model.Session{
+		Team: req.Team, Agent: req.Name, User: req.User, RunID: req.RunID, Client: clientName,
+		SessionID: nativeID, Source: "launch", Cwd: cwd, Command: req.Command, Backend: req.Backend,
+		SkipPermissions: req.SkipPerms, KeepAlive: req.KeepAlive, MaxRestarts: req.MaxRestarts,
+		RestartDelayMillis: req.RestartDelay.Milliseconds(), EnvKeys: keys,
+	}
+	if clientName != "" {
+		if _, err := c.SaveSession(ctx, sessionBase); err != nil {
 			if _, cleanupErr := c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1); cleanupErr != nil {
 				return Result{}, fmt.Errorf("save session: %w; release reservation: %v", err, cleanupErr)
 			}
 			return Result{}, err
 		}
 	}
-	res, err := built.Start()
-	if err != nil {
-		if _, cleanupErr := c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1); cleanupErr != nil {
-			return Result{}, fmt.Errorf("start agent: %w; release reservation: %v", err, cleanupErr)
+
+	var res spawn.Result
+	if req.Backend == model.BackendAppServer {
+		if e.AppServer == nil {
+			_, _ = c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1)
+			return Result{}, fmt.Errorf("daemon app-server manager is not configured")
 		}
-		return Result{}, err
+		initialPrompt := fmt.Sprintf("Begin your work as %s in team %s following your session instructions.", req.Name, req.Team)
+		if strings.TrimSpace(req.Task) != "" {
+			initialPrompt = fmt.Sprintf("Begin your work as %s in team %s. Your assigned task:\n%s", req.Name, req.Team, req.Task)
+		}
+		if req.ResumeID != "" {
+			if req.TaskSet && strings.TrimSpace(req.Task) != "" {
+				initialPrompt = req.Task
+			} else {
+				initialPrompt = fmt.Sprintf(
+					"Session resumed for team %s as %s. Check your inbox and open tasks (`team-worker inbox peek %s`, `team-worker task list %s --owner %s`) and continue your work.",
+					req.Team, req.Name, req.Team, req.Team, req.Name,
+				)
+			}
+		}
+		startedAt := time.Now()
+		teamName, agentName, runID, userName := req.Team, req.Name, req.RunID, req.User
+		keepAlive, maxRestarts, restartDelay := req.KeepAlive, req.MaxRestarts, req.RestartDelay
+		if maxRestarts == 0 {
+			maxRestarts = 3
+		}
+		inst, startErr := e.AppServer.Start(ctx, appserver.StartConfig{
+			Team:                  teamName,
+			Agent:                 agentName,
+			Key:                   teamName + "/" + agentName,
+			RunID:                 runID,
+			Command:               req.Command,
+			Cwd:                   cwd,
+			Env:                   built.EnvList(),
+			DeveloperInstructions: options.Prompt,
+			Prompt:                initialPrompt,
+			ResumeThreadID:        req.ResumeID,
+			SkipPermissions:       req.SkipPerms,
+			LogPath:               logPath,
+			Transcripts:           e.Transcripts,
+			OnThread: func(threadID string) {
+				s := sessionBase
+				s.SessionID = threadID
+				s.Source = "app-server"
+				_, _ = c.SaveSession(context.Background(), s)
+			},
+			OnActivity: func(activity string) {
+				_ = c.SetAgentActivity(context.Background(), teamName, agentName, runID, model.AgentActivity(activity))
+			},
+			OnExit: func(exitCode int, intentional bool) {
+				if intentional {
+					return
+				}
+				bg := context.Background()
+				cur, err := c.GetAgent(bg, teamName, agentName)
+				if err != nil || cur.RunID != runID || cur.StopRequested {
+					return
+				}
+				_, _ = c.AgentExitedRun(bg, teamName, agentName, runID, exitCode)
+				if keepAlive {
+					go restartAppServerAgent(e, teamName, agentName, userName, startedAt, maxRestarts, restartDelay)
+				}
+			},
+		})
+		if startErr != nil {
+			if _, cleanupErr := c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1); cleanupErr != nil {
+				return Result{}, fmt.Errorf("start codex app-server: %w; release reservation: %v", startErr, cleanupErr)
+			}
+			return Result{}, startErr
+		}
+		res = spawn.Result{Backend: model.BackendAppServer, Target: logPath, PID: inst.PID(), Command: built.Plan.Args}
+	} else {
+		res, err = built.Start()
+		if err != nil {
+			if _, cleanupErr := c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1); cleanupErr != nil {
+				return Result{}, fmt.Errorf("start agent: %w; release reservation: %v", err, cleanupErr)
+			}
+			return Result{}, err
+		}
 	}
+
 	rec.Target, rec.PID = res.Target, res.PID
 	if _, err := c.RegisterAgent(ctx, rec); err != nil {
-		if stopErr := proc.Stop(rec); stopErr != nil {
+		if stopErr := stopExisting(rec); stopErr != nil {
 			return Result{}, fmt.Errorf("publish agent: %w; stop child: %v", err, stopErr)
 		}
 		return Result{}, err
@@ -310,16 +416,89 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 		return Result{}, err
 	}
 	if current.RunID != req.RunID || current.StopRequested {
-		if err := proc.Stop(rec); err != nil {
+		if err := stopExisting(rec); err != nil {
 			return Result{}, err
 		}
 		return Result{}, fmt.Errorf("agent launch was stopped or replaced")
 	}
-	if !req.KeepAlive {
-		res.FinishStartup()
-	}
 	result.Status, result.Target, result.PID = "spawned", res.Target, res.PID
 	return result, nil
+}
+
+// restartAppServerAgent waits for a short backoff and resumes a keepalive
+// app-server agent unless it was stopped or already replaced.
+func restartAppServerAgent(e Env, team, name, user string, startedAt time.Time, maxRestarts int, delay time.Duration) {
+	if delay <= 0 {
+		delay = time.Second
+	}
+	if time.Since(startedAt) < time.Minute && maxRestarts <= 0 {
+		return
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	<-timer.C
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	cur, err := e.Client.GetAgent(ctx, team, name)
+	if err != nil || cur.StopRequested || isRunning(cur) {
+		return
+	}
+	nextMax := maxRestarts - 1
+	nextDelay := min(delay*2, time.Minute)
+	if time.Since(startedAt) >= time.Minute {
+		nextMax = 3
+		nextDelay = time.Second
+	}
+	_, _ = Resume(ctx, e, ResumeRequest{
+		Team:         team,
+		Name:         name,
+		User:         user,
+		MaxRestarts:  &nextMax,
+		RestartDelay: &nextDelay,
+		Replace:      true,
+	})
+}
+
+// BuildMemberInstructions renders the complete per-session developerInstructions
+// for a team member (coordination protocol, team prompt, member prompt, and
+// personal context) so running app-server sessions stay synchronized when any
+// prompt changes.
+func BuildMemberInstructions(ctx context.Context, c *client.Client, teamName, name, user, cwd string) (string, error) {
+	team, err := c.GetTeam(ctx, teamName)
+	if err != nil {
+		return "", err
+	}
+	member := findMember(team, name, user)
+	if member == nil {
+		return "", fmt.Errorf("member %q not found in team %q", name, teamName)
+	}
+	teamPrompt, err := c.TeamPrompt(ctx, teamName)
+	if err != nil {
+		return "", err
+	}
+	agentPrompt, err := c.AgentPrompt(ctx, teamName, name, member.User)
+	if err != nil {
+		return "", err
+	}
+	leader := leaderOf(team)
+	base := spawn.BuildPrompt(spawn.PromptParams{
+		AgentName:    member.Name,
+		AgentID:      member.AgentID,
+		AgentType:    member.AgentType,
+		Team:         teamName,
+		Leader:       leader,
+		User:         member.User,
+		Workspace:    cwd,
+		TeamPrompt:   teamPrompt,
+		Task:         agentPrompt,
+		PlanRequired: member.PlanRequired,
+	})
+	personal, err := c.Memory(ctx, model.MemoryIdentity{Team: teamName, Name: member.Name, User: member.User}, "prepare", model.MemoryRequest{DryRun: true})
+	if err != nil {
+		return base, nil
+	}
+	return base + personal.Context, nil
 }
 
 // HidePrompt shortens the prompt and hook settings arguments so dry-run

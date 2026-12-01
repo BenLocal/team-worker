@@ -1,0 +1,1337 @@
+// Package appserver manages per-agent Codex app-server processes over stdio
+// JSON-RPC 2.0. Each agent gets its own isolated app-server process with its
+// own TEAM_WORKER_* environment and working directory, avoiding shared-daemon
+// identity bleed.
+package appserver
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/benlocal/team-worker/internal/sysproc"
+	"github.com/benlocal/team-worker/internal/transcript"
+)
+
+const (
+	// ActivityWorking means a Codex turn is currently running.
+	ActivityWorking = "working"
+	// ActivityWaiting means the thread is idle and ready for the next turn.
+	ActivityWaiting = "waiting"
+	// ActivityBlocked means Codex requested interactive approval or user input.
+	ActivityBlocked = "blocked"
+
+	maxBufferBytes = 256 << 10
+	rpcTimeout     = 60 * time.Second
+	subBufSize     = 128
+)
+
+// Event is pushed to live stream subscribers (such as the web board).
+type Event struct {
+	Type      string         `json:"type"`           // "output", "status", "error", "message", "item_start", "item_delta", "item_done"
+	Data      string         `json:"data,omitempty"` // incremental log/text output or content
+	Role      string         `json:"role,omitempty"` // user, assistant, tool, system, error
+	Kind      string         `json:"kind,omitempty"` // prompt, steer, agentMessage, commandExecution, fileChange, mcpToolCall, instructionsSync, error
+	TurnID    string         `json:"turnId,omitempty"`
+	ItemID    string         `json:"itemId,omitempty"`
+	Metadata  map[string]any `json:"metadata,omitempty"`
+	Activity  string         `json:"activity,omitempty"` // working, waiting, blocked
+	Alive     *bool          `json:"alive,omitempty"`
+	ThreadID  string         `json:"threadId,omitempty"`
+	Timestamp string         `json:"timestamp,omitempty"`
+}
+
+// StatusSnapshot describes the current state of an app-server instance.
+type StatusSnapshot struct {
+	Alive    bool   `json:"alive"`
+	Activity string `json:"activity"`
+	ThreadID string `json:"threadId"`
+	PID      int    `json:"pid"`
+}
+
+// StartConfig configures one agent's app-server process.
+type StartConfig struct {
+	Team                  string
+	Agent                 string
+	Key                   string
+	RunID                 string
+	Command               []string
+	Cwd                   string
+	Env                   []string
+	DeveloperInstructions string
+	Prompt                string
+	ResumeThreadID        string
+	SkipPermissions       bool
+	LogPath               string
+	Transcripts           *transcript.Store
+
+	OnThread   func(threadID string)
+	OnActivity func(activity string)
+	OnExit     func(exitCode int, intentional bool)
+}
+
+// Manager owns all live Codex app-server instances inside team-workerd.
+type Manager struct {
+	mu        sync.RWMutex
+	instances map[string]*Instance
+}
+
+// NewManager creates an empty app-server manager.
+func NewManager() *Manager {
+	return &Manager{instances: map[string]*Instance{}}
+}
+
+// Start launches a new isolated codex app-server process, performs the
+// initialize handshake, starts or resumes a thread, and submits the initial
+// prompt if non-empty.
+func (m *Manager) Start(ctx context.Context, cfg StartConfig) (*Instance, error) {
+	if cfg.Key == "" {
+		return nil, errors.New("app-server key is required")
+	}
+	parsed, err := ParseCommand(cfg.Command)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.LogPath != "" {
+		if err := os.MkdirAll(filepath.Dir(cfg.LogPath), 0o700); err != nil {
+			return nil, fmt.Errorf("create agent log dir: %w", err)
+		}
+	}
+
+	cmd := exec.Command(parsed.Bin, parsed.ServerArgs...)
+	cmd.Dir = cfg.Cwd
+	cmd.Env = cfg.Env
+	cmd.SysProcAttr = sysproc.Detached()
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("open app-server stdin: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, fmt.Errorf("open app-server stdout: %w", err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, fmt.Errorf("open app-server stderr: %w", err)
+	}
+
+	var logFile *os.File
+	if cfg.LogPath != "" {
+		logFile, err = os.OpenFile(cfg.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			_ = stdin.Close()
+			return nil, fmt.Errorf("open agent log: %w", err)
+		}
+	}
+
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		if logFile != nil {
+			_ = logFile.Close()
+		}
+		return nil, fmt.Errorf("start codex app-server: %w", err)
+	}
+
+	team, agentName := cfg.Team, cfg.Agent
+	if team == "" && agentName == "" {
+		team, agentName, _ = strings.Cut(cfg.Key, "/")
+	}
+	inst := &Instance{
+		mgr:             m,
+		team:            team,
+		agent:           agentName,
+		key:             cfg.Key,
+		runID:           cfg.RunID,
+		cwd:             cfg.Cwd,
+		model:           parsed.Model,
+		instructions:    cfg.DeveloperInstructions,
+		pid:             cmd.Process.Pid,
+		cmd:             cmd,
+		stdin:           stdin,
+		encoder:         json.NewEncoder(stdin),
+		logFile:         logFile,
+		logPath:         cfg.LogPath,
+		transcripts:     cfg.Transcripts,
+		skipPermissions: cfg.SkipPermissions,
+		onThread:        cfg.OnThread,
+		onActivity:      cfg.OnActivity,
+		onExit:          cfg.OnExit,
+		pending:         map[int64]chan rpcResponse{},
+		subs:            map[chan Event]struct{}{},
+		itemText:        map[string]*strings.Builder{},
+		itemMeta:        map[string]map[string]any{},
+		done:            make(chan struct{}),
+		activity:        ActivityWaiting,
+	}
+
+	go inst.readLoop(stdout)
+	go inst.readStderr(stderr)
+	go inst.waitLoop()
+
+	initCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	defer cancel()
+
+	if err := inst.handshake(initCtx, cfg, parsed.Model); err != nil {
+		_ = inst.Stop()
+		return nil, err
+	}
+
+	// Register in the manager, replacing any stale instance for the same key.
+	m.mu.Lock()
+	prev := m.instances[cfg.Key]
+	m.instances[cfg.Key] = inst
+	m.mu.Unlock()
+	if prev != nil && prev != inst {
+		_ = prev.Stop()
+	}
+
+	if cfg.OnThread != nil && inst.ThreadID() != "" {
+		cfg.OnThread(inst.ThreadID())
+	}
+
+	if strings.TrimSpace(cfg.Prompt) != "" {
+		turnCtx, turnCancel := context.WithTimeout(ctx, rpcTimeout)
+		err := inst.SendMessage(turnCtx, cfg.Prompt)
+		turnCancel()
+		if err != nil {
+			_ = inst.Stop()
+			return nil, fmt.Errorf("start initial turn: %w", err)
+		}
+	}
+
+	return inst, nil
+}
+
+// Get returns the active instance for key, if any.
+func (m *Manager) Get(key string) (*Instance, bool) {
+	m.mu.RLock()
+	inst, ok := m.instances[key]
+	m.mu.RUnlock()
+	return inst, ok
+}
+
+// Alive reports whether key (and optional runID) has a running app-server.
+func (m *Manager) Alive(key, runID string) bool {
+	inst, ok := m.Get(key)
+	if !ok {
+		return false
+	}
+	if runID != "" && inst.runID != runID {
+		return false
+	}
+	return inst.Alive()
+}
+
+// Stop terminates the instance for key (matching runID if non-empty).
+func (m *Manager) Stop(key, runID string) error {
+	m.mu.RLock()
+	inst := m.instances[key]
+	m.mu.RUnlock()
+	if inst == nil {
+		return nil
+	}
+	if runID != "" && inst.runID != runID {
+		return nil
+	}
+	return inst.Stop()
+}
+
+// Close stops all managed app-server processes.
+func (m *Manager) Close() {
+	m.mu.RLock()
+	all := make([]*Instance, 0, len(m.instances))
+	for _, inst := range m.instances {
+		all = append(all, inst)
+	}
+	m.mu.RUnlock()
+	for _, inst := range all {
+		_ = inst.Stop()
+	}
+}
+
+// SendMessage sends text to an agent's active app-server thread.
+func (m *Manager) SendMessage(ctx context.Context, key, runID, text string) error {
+	inst, ok := m.Get(key)
+	if !ok {
+		return fmt.Errorf("agent %q has no active app-server", key)
+	}
+	if runID != "" && inst.runID != runID {
+		return fmt.Errorf("agent %q run id changed", key)
+	}
+	return inst.SendMessage(ctx, text)
+}
+
+// Interrupt cancels the agent's currently running turn, if any.
+func (m *Manager) Interrupt(ctx context.Context, key, runID string) error {
+	inst, ok := m.Get(key)
+	if !ok {
+		return fmt.Errorf("agent %q has no active app-server", key)
+	}
+	if runID != "" && inst.runID != runID {
+		return fmt.Errorf("agent %q run id changed", key)
+	}
+	return inst.Interrupt(ctx)
+}
+
+// Screen returns the recent formatted output for key from memory if running.
+func (m *Manager) Screen(key string, historyLines int) (string, bool) {
+	inst, ok := m.Get(key)
+	if !ok {
+		return "", false
+	}
+	return inst.Screen(historyLines), true
+}
+
+// UpdateInstructions syncs new per-session developerInstructions to a running
+// app-server agent. If a turn is in progress, the update is queued and applied
+// automatically when the turn completes.
+func (m *Manager) UpdateInstructions(ctx context.Context, key, instructions string) error {
+	inst, ok := m.Get(key)
+	if !ok {
+		return nil
+	}
+	return inst.UpdateInstructions(ctx, instructions)
+}
+
+// Subscribe attaches a live stream listener to key.
+func (m *Manager) Subscribe(key string) (string, StatusSnapshot, <-chan Event, func(), bool) {
+	inst, ok := m.Get(key)
+	if !ok {
+		return "", StatusSnapshot{}, nil, nil, false
+	}
+	history, status, ch, cancel := inst.Subscribe()
+	return history, status, ch, cancel, true
+}
+
+// Instance is a single running codex app-server process for one agent.
+type Instance struct {
+	mgr             *Manager
+	team            string
+	agent           string
+	key             string
+	runID           string
+	cwd             string
+	model           string
+	pid             int
+	cmd             *exec.Cmd
+	stdin           io.WriteCloser
+	encoder         *json.Encoder
+	writeMu         sync.Mutex
+	logFile         *os.File
+	logPath         string
+	transcripts     *transcript.Store
+	skipPermissions bool
+	onThread        func(threadID string)
+	onActivity      func(activity string)
+	onExit          func(exitCode int, intentional bool)
+
+	nextID      atomic.Int64
+	intentional atomic.Bool
+	exited      atomic.Bool
+	done        chan struct{}
+
+	mu                  sync.Mutex
+	threadID            string
+	activeTurnID        string
+	completedTurns      map[string]struct{}
+	activity            string
+	instructions        string
+	pendingInstructions string
+	hasPendingInst      bool
+	buf                 []byte
+	pending             map[int64]chan rpcResponse
+	subs                map[chan Event]struct{}
+	itemText            map[string]*strings.Builder
+	itemMeta            map[string]map[string]any
+}
+
+type rpcMessage struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+	Result json.RawMessage `json:"result"`
+	Error  json.RawMessage `json:"error"`
+	Params json.RawMessage `json:"params"`
+}
+
+type rpcResponse struct {
+	Result json.RawMessage
+	Error  json.RawMessage
+}
+
+// PID returns the OS process ID of the app-server process.
+func (i *Instance) PID() int { return i.pid }
+
+// RunID returns the team-worker run ID associated with this instance.
+func (i *Instance) RunID() string { return i.runID }
+
+// Alive reports whether the app-server process is still running.
+func (i *Instance) Alive() bool { return !i.exited.Load() }
+
+// ThreadID returns the Codex thread ID.
+func (i *Instance) ThreadID() string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.threadID
+}
+
+// Status returns a snapshot of the instance's current state.
+func (i *Instance) Status() StatusSnapshot {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return StatusSnapshot{
+		Alive:    !i.exited.Load(),
+		Activity: i.activity,
+		ThreadID: i.threadID,
+		PID:      i.pid,
+	}
+}
+
+func (i *Instance) handshake(ctx context.Context, cfg StartConfig, modelName string) error {
+	initParams := map[string]any{
+		"clientInfo": map[string]string{
+			"name":    "team-worker",
+			"version": "1",
+		},
+	}
+	if err := i.call(ctx, "initialize", initParams, nil); err != nil {
+		return fmt.Errorf("app-server initialize: %w", err)
+	}
+	if err := i.notify("initialized", map[string]any{}); err != nil {
+		return fmt.Errorf("app-server initialized notification: %w", err)
+	}
+
+	threadParams := i.buildThreadParams(cfg.DeveloperInstructions)
+
+	method := "thread/start"
+	if cfg.ResumeThreadID != "" {
+		method = "thread/resume"
+		threadParams["threadId"] = cfg.ResumeThreadID
+		threadParams["excludeTurns"] = true
+	} else {
+		threadParams["ephemeral"] = false
+	}
+
+	var resp struct {
+		Thread struct {
+			ID string `json:"id"`
+		} `json:"thread"`
+	}
+	if err := i.call(ctx, method, threadParams, &resp); err != nil {
+		return fmt.Errorf("app-server %s: %w", method, err)
+	}
+	if resp.Thread.ID == "" {
+		return fmt.Errorf("app-server %s returned empty thread id", method)
+	}
+
+	i.mu.Lock()
+	i.threadID = resp.Thread.ID
+	i.instructions = cfg.DeveloperInstructions
+	i.mu.Unlock()
+
+	if i.transcripts != nil {
+		_ = i.transcripts.UpsertSession(context.Background(), transcript.Session{
+			Team:         i.team,
+			Agent:        i.agent,
+			RunID:        i.runID,
+			ThreadID:     resp.Thread.ID,
+			Model:        i.model,
+			Cwd:          i.cwd,
+			Instructions: cfg.DeveloperInstructions,
+		})
+	}
+
+	if cfg.ResumeThreadID != "" {
+		i.appendOutput(fmt.Sprintf("[app-server] resumed thread %s\n", resp.Thread.ID))
+	} else {
+		i.appendOutput(fmt.Sprintf("[app-server] started thread %s\n", resp.Thread.ID))
+	}
+	return nil
+}
+
+func (i *Instance) buildThreadParams(instructions string) map[string]any {
+	params := map[string]any{
+		"cwd": i.cwd,
+	}
+	if i.skipPermissions {
+		params["approvalPolicy"] = "never"
+		params["sandbox"] = "danger-full-access"
+	} else {
+		params["approvalPolicy"] = "on-request"
+		params["sandbox"] = "workspace-write"
+	}
+	if i.model != "" {
+		params["model"] = i.model
+	}
+	if strings.TrimSpace(instructions) != "" {
+		params["developerInstructions"] = instructions
+	}
+	return params
+}
+
+// UpdateInstructions updates the thread's developerInstructions. When a turn
+// is currently running, the new instructions are queued and applied as soon as
+// that turn completes so in-flight work is not disrupted.
+func (i *Instance) UpdateInstructions(ctx context.Context, instructions string) error {
+	if !i.Alive() {
+		return nil
+	}
+	i.mu.Lock()
+	if i.instructions == instructions && !i.hasPendingInst {
+		i.mu.Unlock()
+		return nil
+	}
+	if i.activeTurnID != "" {
+		i.pendingInstructions = instructions
+		i.hasPendingInst = true
+		i.mu.Unlock()
+		return nil
+	}
+	threadID := i.threadID
+	i.mu.Unlock()
+	if threadID == "" {
+		return nil
+	}
+	return i.applyInstructions(ctx, threadID, instructions)
+}
+
+func (i *Instance) applyInstructions(ctx context.Context, threadID, instructions string) error {
+	params := i.buildThreadParams(instructions)
+	params["threadId"] = threadID
+	params["excludeTurns"] = true
+	if err := i.call(ctx, "thread/resume", params, nil); err != nil {
+		return fmt.Errorf("sync developerInstructions: %w", err)
+	}
+	i.mu.Lock()
+	i.instructions = instructions
+	if i.hasPendingInst && i.pendingInstructions == instructions {
+		i.pendingInstructions = ""
+		i.hasPendingInst = false
+	}
+	i.mu.Unlock()
+
+	i.appendOutput("[app-server] synced session developerInstructions\n")
+	i.broadcast(Event{
+		Type:      "message",
+		Role:      "system",
+		Kind:      "instructionsSync",
+		Data:      "Session instructions synchronized",
+		ThreadID:  threadID,
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+	})
+	if i.transcripts != nil {
+		_ = i.transcripts.UpdateInstructions(context.Background(), i.team, i.agent, i.runID, instructions)
+		_ = i.transcripts.AppendMessage(context.Background(), transcript.Message{
+			Team:     i.team,
+			Agent:    i.agent,
+			RunID:    i.runID,
+			ThreadID: threadID,
+			Role:     "system",
+			Kind:     "instructionsSync",
+			Content:  instructions,
+		})
+	}
+	return nil
+}
+
+// SendMessage submits text to the thread. If a turn is currently running, it
+// tries turn/steer first and falls back to turn/start if the turn just ended.
+func (i *Instance) SendMessage(ctx context.Context, text string) error {
+	if !i.Alive() {
+		return errors.New("codex app-server is not running")
+	}
+	i.mu.Lock()
+	threadID := i.threadID
+	turnID := i.activeTurnID
+	i.mu.Unlock()
+	if threadID == "" {
+		return errors.New("codex app-server thread is not initialized")
+	}
+	input := []map[string]string{{"type": "text", "text": text}}
+
+	if turnID != "" {
+		err := i.call(ctx, "turn/steer", map[string]any{
+			"threadId":       threadID,
+			"expectedTurnId": turnID,
+			"input":          input,
+		}, nil)
+		if err == nil {
+			i.appendOutput(fmt.Sprintf("\n[steer] %s\n", truncateForLog(text, 400)))
+			i.broadcast(Event{
+				Type:      "message",
+				Role:      "user",
+				Kind:      "steer",
+				Data:      text,
+				ThreadID:  threadID,
+				TurnID:    turnID,
+				Timestamp: time.Now().UTC().Format(time.RFC3339),
+			})
+			i.recordMessage(transcript.Message{
+				ThreadID: threadID, TurnID: turnID, Role: "user", Kind: "steer", Content: text,
+			})
+			return nil
+		}
+		// If the turn finished right before steer landed, fall through to turn/start.
+	}
+
+	var resp struct {
+		Turn struct {
+			ID string `json:"id"`
+		} `json:"turn"`
+	}
+	if err := i.call(ctx, "turn/start", map[string]any{
+		"threadId": threadID,
+		"input":    input,
+	}, &resp); err != nil {
+		return err
+	}
+	i.broadcast(Event{
+		Type:      "message",
+		Role:      "user",
+		Kind:      "prompt",
+		Data:      text,
+		ThreadID:  threadID,
+		TurnID:    resp.Turn.ID,
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+	})
+	i.recordMessage(transcript.Message{
+		ThreadID: threadID, TurnID: resp.Turn.ID, Role: "user", Kind: "prompt", Content: text,
+	})
+	if resp.Turn.ID != "" {
+		i.setTurnStarted(resp.Turn.ID)
+	}
+	return nil
+}
+
+// Interrupt cancels the active turn if one is in progress.
+func (i *Instance) Interrupt(ctx context.Context) error {
+	if !i.Alive() {
+		return errors.New("codex app-server is not running")
+	}
+	i.mu.Lock()
+	threadID := i.threadID
+	turnID := i.activeTurnID
+	i.mu.Unlock()
+	if threadID == "" || turnID == "" {
+		return nil
+	}
+	i.appendOutput("\n[app-server] interrupting current turn...\n")
+	return i.call(ctx, "turn/interrupt", map[string]any{
+		"threadId": threadID,
+		"turnId":   turnID,
+	}, nil)
+}
+
+// Stop shuts down the app-server process cleanly.
+func (i *Instance) Stop() error {
+	i.intentional.Store(true)
+	i.writeMu.Lock()
+	_ = i.stdin.Close()
+	i.writeMu.Unlock()
+
+	select {
+	case <-i.done:
+		return nil
+	case <-time.After(2 * time.Second):
+	}
+	if i.pid > 1 {
+		_ = sysproc.TerminateGroup(i.pid)
+	}
+	select {
+	case <-i.done:
+		return nil
+	case <-time.After(3 * time.Second):
+		if i.cmd.Process != nil {
+			_ = i.cmd.Process.Kill()
+		}
+		<-i.done
+		return nil
+	}
+}
+
+// Screen returns the tail of the in-memory formatted output buffer.
+func (i *Instance) Screen(historyLines int) string {
+	i.mu.Lock()
+	text := string(i.buf)
+	i.mu.Unlock()
+	keep := 50 + historyLines
+	if keep <= 0 {
+		keep = 50
+	}
+	lines := strings.Split(text, "\n")
+	if len(lines) > keep {
+		lines = lines[len(lines)-keep:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Subscribe returns the buffered history, current status, a channel for live
+// events, and a cancel function to unsubscribe.
+func (i *Instance) Subscribe() (string, StatusSnapshot, <-chan Event, func()) {
+	ch := make(chan Event, subBufSize)
+	i.mu.Lock()
+	history := string(i.buf)
+	status := StatusSnapshot{
+		Alive:    !i.exited.Load(),
+		Activity: i.activity,
+		ThreadID: i.threadID,
+		PID:      i.pid,
+	}
+	if !i.exited.Load() {
+		i.subs[ch] = struct{}{}
+	} else {
+		close(ch)
+	}
+	i.mu.Unlock()
+
+	cancel := func() {
+		i.mu.Lock()
+		if _, ok := i.subs[ch]; ok {
+			delete(i.subs, ch)
+			close(ch)
+		}
+		i.mu.Unlock()
+	}
+	return history, status, ch, cancel
+}
+
+func (i *Instance) call(ctx context.Context, method string, params, out any) error {
+	id := i.nextID.Add(1)
+	ch := make(chan rpcResponse, 1)
+	i.mu.Lock()
+	if i.exited.Load() {
+		i.mu.Unlock()
+		return errors.New("codex app-server has exited")
+	}
+	i.pending[id] = ch
+	i.mu.Unlock()
+
+	defer func() {
+		i.mu.Lock()
+		delete(i.pending, id)
+		i.mu.Unlock()
+	}()
+
+	req := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"method":  method,
+		"params":  params,
+	}
+	i.writeMu.Lock()
+	err := i.encoder.Encode(req)
+	i.writeMu.Unlock()
+	if err != nil {
+		return fmt.Errorf("send %s: %w", method, err)
+	}
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-i.done:
+		return errors.New("codex app-server closed before responding")
+	case resp, ok := <-ch:
+		if !ok {
+			return errors.New("codex app-server closed before responding")
+		}
+		if len(resp.Error) != 0 && string(resp.Error) != "null" {
+			return fmt.Errorf("app-server %s error: %s", method, string(resp.Error))
+		}
+		if out != nil && len(resp.Result) > 0 {
+			if err := json.Unmarshal(resp.Result, out); err != nil {
+				return fmt.Errorf("decode %s result: %w", method, err)
+			}
+		}
+		return nil
+	}
+}
+
+func (i *Instance) notify(method string, params any) error {
+	req := map[string]any{
+		"jsonrpc": "2.0",
+		"method":  method,
+		"params":  params,
+	}
+	i.writeMu.Lock()
+	err := i.encoder.Encode(req)
+	i.writeMu.Unlock()
+	return err
+}
+
+func (i *Instance) respondServerRequest(id json.RawMessage, result any) {
+	msg := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"result":  result,
+	}
+	i.writeMu.Lock()
+	_ = i.encoder.Encode(msg)
+	i.writeMu.Unlock()
+}
+
+func (i *Instance) readLoop(r io.Reader) {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64<<10), 8<<20)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var msg rpcMessage
+		if json.Unmarshal(line, &msg) != nil {
+			continue
+		}
+		// Server-initiated request (has both id and method).
+		if msg.Method != "" && len(msg.ID) > 0 && string(msg.ID) != "null" {
+			i.handleServerRequest(msg)
+			continue
+		}
+		// Response to a client request (has id, no method).
+		if msg.Method == "" && len(msg.ID) > 0 && string(msg.ID) != "null" {
+			var id int64
+			if json.Unmarshal(msg.ID, &id) == nil {
+				i.mu.Lock()
+				ch := i.pending[id]
+				i.mu.Unlock()
+				if ch != nil {
+					ch <- rpcResponse{Result: msg.Result, Error: msg.Error}
+				}
+			}
+			continue
+		}
+		// Notification.
+		if msg.Method != "" {
+			i.handleNotification(msg)
+		}
+	}
+}
+
+func (i *Instance) readStderr(r io.Reader) {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 16<<10), 1<<20)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		i.appendOutput("[stderr] " + line + "\n")
+	}
+}
+
+func (i *Instance) waitLoop() {
+	err := i.cmd.Wait()
+	exitCode := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		} else {
+			exitCode = 1
+		}
+	}
+
+	intentional := i.intentional.Load()
+	i.exited.Store(true)
+	i.appendOutput(fmt.Sprintf("\n[app-server] exited (code=%d)\n", exitCode))
+
+	alive := false
+	i.broadcast(Event{
+		Type:      "status",
+		Activity:  "",
+		Alive:     &alive,
+		ThreadID:  i.ThreadID(),
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+	})
+
+	i.mu.Lock()
+	for id, ch := range i.pending {
+		close(ch)
+		delete(i.pending, id)
+	}
+	for ch := range i.subs {
+		close(ch)
+		delete(i.subs, ch)
+	}
+	lf := i.logFile
+	i.logFile = nil
+	i.mu.Unlock()
+
+	if lf != nil {
+		_ = lf.Close()
+	}
+	if i.transcripts != nil {
+		_ = i.transcripts.EndSession(context.Background(), i.team, i.agent, i.runID)
+	}
+
+	i.mgr.mu.Lock()
+	if i.mgr.instances[i.key] == i {
+		delete(i.mgr.instances, i.key)
+	}
+	i.mgr.mu.Unlock()
+
+	close(i.done)
+
+	if i.onExit != nil {
+		i.onExit(exitCode, intentional)
+	}
+}
+
+func (i *Instance) handleServerRequest(msg rpcMessage) {
+	if i.skipPermissions {
+		switch msg.Method {
+		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+			i.respondServerRequest(msg.ID, map[string]string{"decision": "accept"})
+			return
+		case "item/permissions/requestApproval":
+			var p struct {
+				Permissions json.RawMessage `json:"permissions"`
+			}
+			_ = json.Unmarshal(msg.Params, &p)
+			if len(p.Permissions) == 0 {
+				p.Permissions = json.RawMessage("{}")
+			}
+			i.respondServerRequest(msg.ID, map[string]any{"permissions": p.Permissions, "scope": "turn"})
+			return
+		}
+	}
+	i.setActivity(ActivityBlocked)
+	i.appendOutput(fmt.Sprintf("\n[approval requested: %s] %s\n", msg.Method, truncateForLog(string(msg.Params), 600)))
+}
+
+func (i *Instance) handleNotification(msg rpcMessage) {
+	switch msg.Method {
+	case "turn/started":
+		var p struct {
+			Turn struct {
+				ID string `json:"id"`
+			} `json:"turn"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			i.setTurnStarted(p.Turn.ID)
+		}
+	case "turn/completed":
+		var p struct {
+			Turn struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+			} `json:"turn"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			i.setTurnCompleted(p.Turn.ID, p.Turn.Status)
+		}
+	case "item/agentMessage/delta":
+		var p struct {
+			TurnID string `json:"turnId"`
+			ItemID string `json:"itemId"`
+			Delta  string `json:"delta"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil && p.Delta != "" {
+			i.appendItemDelta(p.ItemID, p.Delta)
+			i.appendOutput(p.Delta)
+			i.broadcast(Event{
+				Type: "item_delta", Role: "assistant", Kind: "agentMessage",
+				TurnID: p.TurnID, ItemID: p.ItemID, Data: p.Delta,
+				Timestamp: time.Now().UTC().Format(time.RFC3339),
+			})
+		}
+	case "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
+		var p struct {
+			TurnID string `json:"turnId"`
+			ItemID string `json:"itemId"`
+			Delta  string `json:"delta"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil && p.Delta != "" {
+			kind := "commandExecution"
+			if msg.Method == "item/fileChange/outputDelta" {
+				kind = "fileChange"
+			}
+			i.appendItemDelta(p.ItemID, p.Delta)
+			i.appendOutput(p.Delta)
+			i.broadcast(Event{
+				Type: "item_delta", Role: "tool", Kind: kind,
+				TurnID: p.TurnID, ItemID: p.ItemID, Data: p.Delta,
+				Timestamp: time.Now().UTC().Format(time.RFC3339),
+			})
+		}
+	case "item/started":
+		var p struct {
+			TurnID string `json:"turnId"`
+			Item   struct {
+				ID      string `json:"id"`
+				Type    string `json:"type"`
+				Command string `json:"command"`
+				Tool    string `json:"tool"`
+				Server  string `json:"server"`
+			} `json:"item"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			switch p.Item.Type {
+			case "commandExecution":
+				meta := map[string]any{"command": p.Item.Command}
+				i.setItemMeta(p.Item.ID, meta)
+				if p.Item.Command != "" {
+					i.appendOutput(fmt.Sprintf("\n$ %s\n", p.Item.Command))
+				}
+				i.broadcast(Event{
+					Type: "item_start", Role: "tool", Kind: "commandExecution",
+					TurnID: p.TurnID, ItemID: p.Item.ID, Metadata: meta,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+			case "mcpToolCall":
+				meta := map[string]any{"server": p.Item.Server, "tool": p.Item.Tool}
+				i.setItemMeta(p.Item.ID, meta)
+				i.appendOutput(fmt.Sprintf("\n[mcp] %s/%s\n", p.Item.Server, p.Item.Tool))
+				i.broadcast(Event{
+					Type: "item_start", Role: "tool", Kind: "mcpToolCall",
+					TurnID: p.TurnID, ItemID: p.Item.ID, Metadata: meta,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+			case "fileChange":
+				i.appendOutput("\n[fileChange]\n")
+				i.broadcast(Event{
+					Type: "item_start", Role: "tool", Kind: "fileChange",
+					TurnID: p.TurnID, ItemID: p.Item.ID,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+			case "agentMessage":
+				i.appendOutput("\n")
+				i.broadcast(Event{
+					Type: "item_start", Role: "assistant", Kind: "agentMessage",
+					TurnID: p.TurnID, ItemID: p.Item.ID,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+			}
+		}
+	case "item/completed":
+		var p struct {
+			ThreadID string `json:"threadId"`
+			TurnID   string `json:"turnId"`
+			Item     struct {
+				ID               string `json:"id"`
+				Type             string `json:"type"`
+				Text             string `json:"text"`
+				Command          string `json:"command"`
+				AggregatedOutput string `json:"aggregatedOutput"`
+				ExitCode         *int   `json:"exitCode"`
+				Changes          []struct {
+					Path string `json:"path"`
+					Diff string `json:"diff"`
+				} `json:"changes"`
+			} `json:"item"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			buffered, meta := i.takeItemBuffer(p.Item.ID)
+			switch p.Item.Type {
+			case "agentMessage":
+				i.appendOutput("\n")
+				content := p.Item.Text
+				if content == "" {
+					content = buffered
+				}
+				i.broadcast(Event{
+					Type: "item_done", Role: "assistant", Kind: "agentMessage",
+					TurnID: p.TurnID, ItemID: p.Item.ID, Data: content,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+				if content != "" {
+					i.recordMessage(transcript.Message{
+						ThreadID: p.ThreadID, TurnID: p.TurnID, ItemID: p.Item.ID,
+						Role: "assistant", Kind: "agentMessage", Content: content,
+					})
+				}
+			case "commandExecution":
+				if p.Item.ExitCode != nil && *p.Item.ExitCode != 0 {
+					i.appendOutput(fmt.Sprintf("[exit %d]\n", *p.Item.ExitCode))
+				}
+				if meta == nil {
+					meta = map[string]any{}
+				}
+				if p.Item.Command != "" {
+					meta["command"] = p.Item.Command
+				}
+				if p.Item.ExitCode != nil {
+					meta["exitCode"] = *p.Item.ExitCode
+				}
+				content := p.Item.AggregatedOutput
+				if content == "" {
+					content = buffered
+				}
+				i.broadcast(Event{
+					Type: "item_done", Role: "tool", Kind: "commandExecution",
+					TurnID: p.TurnID, ItemID: p.Item.ID, Data: content, Metadata: meta,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+				i.recordMessage(transcript.Message{
+					ThreadID: p.ThreadID, TurnID: p.TurnID, ItemID: p.Item.ID,
+					Role: "tool", Kind: "commandExecution", Content: content, Metadata: marshalMeta(meta),
+				})
+			case "fileChange":
+				var paths []string
+				var diffs []string
+				for _, ch := range p.Item.Changes {
+					if ch.Path != "" {
+						paths = append(paths, ch.Path)
+						i.appendOutput(fmt.Sprintf("  modified: %s\n", ch.Path))
+						if ch.Diff != "" {
+							diffs = append(diffs, ch.Path+"\n"+ch.Diff)
+						}
+					}
+				}
+				content := strings.Join(diffs, "\n")
+				if content == "" {
+					content = buffered
+				}
+				fcMeta := map[string]any{"paths": paths}
+				i.broadcast(Event{
+					Type: "item_done", Role: "tool", Kind: "fileChange",
+					TurnID: p.TurnID, ItemID: p.Item.ID, Data: content, Metadata: fcMeta,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+				i.recordMessage(transcript.Message{
+					ThreadID: p.ThreadID, TurnID: p.TurnID, ItemID: p.Item.ID,
+					Role: "tool", Kind: "fileChange", Content: content,
+					Metadata: marshalMeta(fcMeta),
+				})
+			case "mcpToolCall":
+				i.broadcast(Event{
+					Type: "item_done", Role: "tool", Kind: "mcpToolCall",
+					TurnID: p.TurnID, ItemID: p.Item.ID, Data: buffered, Metadata: meta,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+				i.recordMessage(transcript.Message{
+					ThreadID: p.ThreadID, TurnID: p.TurnID, ItemID: p.Item.ID,
+					Role: "tool", Kind: "mcpToolCall", Content: buffered, Metadata: marshalMeta(meta),
+				})
+			}
+		}
+	case "error":
+		var p struct {
+			ThreadID  string          `json:"threadId"`
+			TurnID    string          `json:"turnId"`
+			Error     json.RawMessage `json:"error"`
+			WillRetry bool            `json:"willRetry"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			i.appendOutput(fmt.Sprintf("\n[error willRetry=%v] %s\n", p.WillRetry, string(p.Error)))
+			i.broadcast(Event{
+				Type: "message", Role: "error", Kind: "error",
+				TurnID: p.TurnID, Data: string(p.Error),
+				Metadata:  map[string]any{"willRetry": p.WillRetry},
+				Timestamp: time.Now().UTC().Format(time.RFC3339),
+			})
+			i.recordMessage(transcript.Message{
+				ThreadID: p.ThreadID, TurnID: p.TurnID, Role: "error", Kind: "error",
+				Content:  string(p.Error),
+				Metadata: marshalMeta(map[string]any{"willRetry": p.WillRetry}),
+			})
+		}
+	}
+}
+
+func (i *Instance) setTurnStarted(turnID string) {
+	i.mu.Lock()
+	if turnID != "" {
+		if _, done := i.completedTurns[turnID]; done {
+			i.mu.Unlock()
+			return
+		}
+	}
+	i.activeTurnID = turnID
+	changed := i.activity != ActivityWorking
+	i.activity = ActivityWorking
+	threadID := i.threadID
+	i.mu.Unlock()
+	if changed {
+		alive := true
+		i.broadcast(Event{
+			Type:      "status",
+			Activity:  ActivityWorking,
+			Alive:     &alive,
+			ThreadID:  threadID,
+			Timestamp: time.Now().UTC().Format(time.RFC3339),
+		})
+		if i.onActivity != nil {
+			i.onActivity(ActivityWorking)
+		}
+	}
+}
+
+func (i *Instance) setTurnCompleted(turnID, status string) {
+	i.mu.Lock()
+	if turnID != "" {
+		if i.completedTurns == nil || len(i.completedTurns) >= 64 {
+			i.completedTurns = make(map[string]struct{}, 8)
+		}
+		i.completedTurns[turnID] = struct{}{}
+	}
+	if turnID == "" || i.activeTurnID == turnID {
+		i.activeTurnID = ""
+	}
+	changed := i.activity != ActivityWaiting
+	i.activity = ActivityWaiting
+	threadID := i.threadID
+	var pendingInst string
+	applyPending := i.activeTurnID == "" && i.hasPendingInst && threadID != ""
+	if applyPending {
+		pendingInst = i.pendingInstructions
+	}
+	i.mu.Unlock()
+	if status != "" && status != "completed" {
+		i.appendOutput(fmt.Sprintf("\n[turn %s]\n", status))
+	}
+	if applyPending {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), rpcTimeout)
+			defer cancel()
+			_ = i.applyInstructions(ctx, threadID, pendingInst)
+		}()
+	}
+	if changed {
+		alive := true
+		i.broadcast(Event{
+			Type:      "status",
+			Activity:  ActivityWaiting,
+			Alive:     &alive,
+			ThreadID:  threadID,
+			Timestamp: time.Now().UTC().Format(time.RFC3339),
+		})
+		if i.onActivity != nil {
+			i.onActivity(ActivityWaiting)
+		}
+	}
+}
+
+func (i *Instance) appendItemDelta(itemID, delta string) {
+	if itemID == "" || delta == "" {
+		return
+	}
+	i.mu.Lock()
+	sb := i.itemText[itemID]
+	if sb == nil {
+		sb = &strings.Builder{}
+		i.itemText[itemID] = sb
+	}
+	sb.WriteString(delta)
+	i.mu.Unlock()
+}
+
+func (i *Instance) setItemMeta(itemID string, meta map[string]any) {
+	if itemID == "" {
+		return
+	}
+	i.mu.Lock()
+	i.itemMeta[itemID] = meta
+	i.mu.Unlock()
+}
+
+func (i *Instance) takeItemBuffer(itemID string) (string, map[string]any) {
+	if itemID == "" {
+		return "", nil
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	var text string
+	if sb := i.itemText[itemID]; sb != nil {
+		text = sb.String()
+		delete(i.itemText, itemID)
+	}
+	meta := i.itemMeta[itemID]
+	delete(i.itemMeta, itemID)
+	return text, meta
+}
+
+func (i *Instance) recordMessage(msg transcript.Message) {
+	if i.transcripts == nil {
+		return
+	}
+	msg.Team = i.team
+	msg.Agent = i.agent
+	msg.RunID = i.runID
+	if msg.ThreadID == "" {
+		msg.ThreadID = i.ThreadID()
+	}
+	_ = i.transcripts.AppendMessage(context.Background(), msg)
+}
+
+func marshalMeta(m map[string]any) string {
+	if len(m) == 0 {
+		return "{}"
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+func (i *Instance) setActivity(activity string) {
+	i.mu.Lock()
+	changed := i.activity != activity
+	i.activity = activity
+	threadID := i.threadID
+	i.mu.Unlock()
+	if changed {
+		alive := true
+		i.broadcast(Event{
+			Type:      "status",
+			Activity:  activity,
+			Alive:     &alive,
+			ThreadID:  threadID,
+			Timestamp: time.Now().UTC().Format(time.RFC3339),
+		})
+		if i.onActivity != nil {
+			i.onActivity(activity)
+		}
+	}
+}
+
+func (i *Instance) appendOutput(text string) {
+	if text == "" {
+		return
+	}
+	i.mu.Lock()
+	i.buf = append(i.buf, text...)
+	if len(i.buf) > maxBufferBytes {
+		i.buf = append([]byte(nil), i.buf[len(i.buf)-maxBufferBytes:]...)
+	}
+	if i.logFile != nil {
+		_, _ = i.logFile.WriteString(text)
+	}
+	i.mu.Unlock()
+	i.broadcast(Event{
+		Type:      "output",
+		Data:      text,
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
+func (i *Instance) broadcast(ev Event) {
+	i.mu.Lock()
+	for ch := range i.subs {
+		select {
+		case ch <- ev:
+		default:
+			// Drop for slow consumers rather than blocking the read loop.
+		}
+	}
+	i.mu.Unlock()
+}
+
+func truncateForLog(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
+}

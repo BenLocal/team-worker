@@ -13,10 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/benlocal/team-worker/internal/appserver"
 	"github.com/benlocal/team-worker/internal/config"
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/proc"
 	"github.com/benlocal/team-worker/internal/store"
+	"github.com/benlocal/team-worker/internal/transcript"
 )
 
 // MaxWait caps how long a long-poll request may block.
@@ -52,10 +54,12 @@ func (h *Hub) Notify() {
 }
 
 type Server struct {
-	store *store.Store
-	hub   *Hub
-	mux   *http.ServeMux
-	log   *slog.Logger
+	store       *store.Store
+	hub         *Hub
+	mux         *http.ServeMux
+	log         *slog.Logger
+	appServer   *appserver.Manager
+	transcripts *transcript.Store
 	// runDataDir and workerBin configure the agents it starts (SetRunner).
 	runDataDir, workerBin string
 	startedAt             time.Time
@@ -72,11 +76,30 @@ func New(s *store.Store, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	srv := &Server{store: s, hub: NewHub(), mux: http.NewServeMux(), log: log, startedAt: time.Now(),
+	srv := &Server{store: s, hub: NewHub(), mux: http.NewServeMux(), log: log, appServer: appserver.NewManager(), startedAt: time.Now(),
 		conduct: conductors{running: map[string]context.CancelFunc{}}}
 	s.OnChange = srv.hub.Notify
 	srv.routes()
 	return srv
+}
+
+// AppServer returns the daemon's Codex app-server runtime manager.
+func (s *Server) AppServer() *appserver.Manager { return s.appServer }
+
+func (s *Server) probeAgent(a model.Agent) (bool, bool) {
+	if a.Backend == model.BackendAppServer && s.appServer != nil {
+		return s.appServer.Alive(a.Team+"/"+a.Name, a.RunID), true
+	}
+	return proc.Probe(a)
+}
+
+func (s *Server) stopAgent(a model.Agent) error {
+	if a.Backend == model.BackendAppServer && s.appServer != nil {
+		if err := s.appServer.Stop(a.Team+"/"+a.Name, a.RunID); err != nil {
+			return err
+		}
+	}
+	return proc.Stop(a)
 }
 
 // SlowRequest is the duration after which a request that is not a long poll
@@ -187,6 +210,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /v1/teams/{team}/agents/{name}/stop", s.requestAgentStop)
 	m.HandleFunc("POST /v1/teams/{team}/agents/{name}/terminate", s.terminateAgent)
 	m.HandleFunc("GET /v1/teams/{team}/agents/{name}/screen", s.agentScreen)
+	m.HandleFunc("GET /v1/teams/{team}/agents/{name}/transcript", s.agentTranscript)
 	m.HandleFunc("POST /v1/teams/{team}/costs/sync", s.syncCosts)
 	m.HandleFunc("POST /v1/teams/{team}/agents/{name}/spawn", s.spawnAgent)
 	m.HandleFunc("POST /v1/teams/{team}/agents/{name}/resume", s.resumeAgent)
@@ -321,10 +345,10 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, a := range agents {
-		if a.Status != model.AgentRunning && a.Backend != "tmux" {
+		if a.Status != model.AgentRunning {
 			continue
 		}
-		if err := proc.Stop(a); err != nil {
+		if err := s.stopAgent(a); err != nil {
 			respond(w, nil, err)
 			return
 		}
@@ -459,7 +483,11 @@ func (s *Server) setAgentPrompt(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	changed, err := s.store.SetAgentPrompt(r.Context(), r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("user"), in.Prompt)
+	team, name, user := r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("user")
+	changed, err := s.store.SetAgentPrompt(r.Context(), team, name, user, in.Prompt)
+	if err == nil && changed {
+		go s.syncAgentInstructions(team, name, user)
+	}
 	respond(w, map[string]bool{"changed": changed}, err)
 }
 
@@ -470,9 +498,11 @@ func (s *Server) setPrompt(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	changed, err := s.store.SetTeamPrompt(r.Context(), r.PathValue("team"), in.Prompt)
+	team := r.PathValue("team")
+	changed, err := s.store.SetTeamPrompt(r.Context(), team, in.Prompt)
 	if changed {
-		s.log.Info("team instructions updated", "team", r.PathValue("team"), "chars", len(in.Prompt))
+		s.log.Info("team instructions updated", "team", team, "chars", len(in.Prompt))
+		go s.syncTeamInstructions(team)
 	}
 	respond(w, map[string]bool{"changed": changed}, err)
 }

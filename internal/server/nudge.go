@@ -9,35 +9,23 @@ import (
 	"sync"
 	"time"
 
+	"github.com/benlocal/team-worker/internal/appserver"
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/store"
-	"github.com/benlocal/team-worker/internal/tmux"
 )
 
-// Nudger reminds a worker that has stalled: it sits at its prompt with no
-// unread messages but an in-progress task, because its turn ended without
-// the Stop hook, which would have kept it working, e.g. on a model API error.
-// It gets stallReminders reminders typed into its tmux pane, then the leader
-// is told once. Messages themselves reach agents through the Deliverer.
-//
-// Whether the agent waits at its prompt comes from its hooks (see
-// model.AgentActivity). Agents whose CLI reports nothing, e.g. Codex or dsh,
-// are taken to wait once their screen stops changing; the screen is not
-// parsed.
+// Nudger reminds a worker that has stalled: it sits idle with no unread
+// messages but an open execution task. It sends stallReminders reminders to
+// the agent's app-server thread, then notifies the leader once.
 type Nudger struct {
 	Store *store.Store
 	Log   *slog.Logger
-	// Screen, Title and Type reach the agent's pane; tests replace them.
-	Screen func(pane string) (string, error)
-	Title  func(pane string) (string, error)
-	Type   func(pane, text string) error
-	Now    func() time.Time
-	// IdleFor is how long a screen must stay unchanged for an agent without
-	// hook reports to count as waiting.
-	IdleFor time.Duration
-	// StallAfter is how long a worker with an in-progress task must sit at
-	// its prompt before a reminder; StallRepeat separates the reminders and
-	// the final report to the leader.
+	// Send delivers a reminder turn to the agent's app-server; tests replace it.
+	Send func(ctx context.Context, a model.Agent, text string) error
+	Now  func() time.Time
+	// StallAfter is how long a worker with an in-progress task must sit idle
+	// before a reminder; StallRepeat separates the reminders and the final
+	// report to the leader.
 	StallAfter  time.Duration
 	StallRepeat time.Duration
 
@@ -46,18 +34,11 @@ type Nudger struct {
 }
 
 type nudgeState struct {
-	screen      string
-	stableSince time.Time
-	// idleSince is when a hook-reporting agent was first seen waiting.
-	idleSince time.Time
-	// stallTasks names the in-progress tasks the stall reminders are about;
-	// a different set starts the reminders over.
-	stallTasks    string
-	stallNudges   int
-	stallAt       time.Time
-	stallReported bool
-	// blockedSince is when the agent was first seen on a question or
-	// permission prompt; blockedReported is set once the leader was told.
+	idleSince       time.Time
+	stallTasks      string
+	stallNudges     int
+	stallAt         time.Time
+	stallReported   bool
 	blockedSince    time.Time
 	blockedReported bool
 }
@@ -66,15 +47,17 @@ type nudgeState struct {
 // leader is told.
 const stallReminders = 2
 
-func NewNudger(st *store.Store, log *slog.Logger) *Nudger {
+func NewNudger(st *store.Store, mgr *appserver.Manager, log *slog.Logger) *Nudger {
 	return &Nudger{
-		Store:       st,
-		Log:         log,
-		Screen:      tmux.Screen,
-		Title:       tmux.Title,
-		Type:        tmux.Paste,
+		Store: st,
+		Log:   log,
+		Send: func(ctx context.Context, a model.Agent, text string) error {
+			if mgr == nil {
+				return fmt.Errorf("app-server manager is not configured")
+			}
+			return mgr.SendMessage(ctx, a.Team+"/"+a.Name, a.RunID, text)
+		},
 		Now:         time.Now,
-		IdleFor:     8 * time.Second,
 		StallAfter:  10 * time.Minute,
 		StallRepeat: 30 * time.Minute,
 		state:       map[string]*nudgeState{},
@@ -97,7 +80,7 @@ func (n *Nudger) Run(ctx context.Context) {
 	}
 }
 
-// Tick checks every running agent once.
+// Tick checks every running app-server agent once.
 func (n *Nudger) Tick(ctx context.Context) {
 	agents, err := n.Store.RunningAgents(ctx)
 	if err != nil {
@@ -107,7 +90,7 @@ func (n *Nudger) Tick(ctx context.Context) {
 	defer n.mu.Unlock()
 	seen := map[string]bool{}
 	for _, a := range agents {
-		if !a.Nudge || a.Backend != "tmux" {
+		if !a.Nudge || a.Backend != model.BackendAppServer {
 			continue
 		}
 		key := a.Team + "/" + a.Name
@@ -131,39 +114,26 @@ func (n *Nudger) check(ctx context.Context, a model.Agent, key string) {
 	if a.Activity != model.ActivityBlocked {
 		st.blockedSince, st.blockedReported = time.Time{}, false
 	}
-	var idle time.Duration
 	if a.Activity == model.ActivityBlocked {
 		st.idleSince = time.Time{}
 		n.checkBlocked(ctx, a, st, now)
 		return
 	}
-	if a.Activity != "" {
-		// A working agent is busy, and typing into a blocked one would answer
-		// its question; only a waiting one can have stalled.
-		if a.Activity != model.ActivityWaiting {
-			st.idleSince = time.Time{}
-			return
-		}
-		if st.idleSince.IsZero() {
-			st.idleSince = now
-		}
-		idle = now.Sub(st.idleSince)
-	} else {
-		if !n.screenIdle(a, st, now) {
-			return
-		}
-		idle = now.Sub(st.stableSince)
+	if a.Activity != model.ActivityWaiting && a.Activity != "" {
+		st.idleSince = time.Time{}
+		return
 	}
-	// Unread messages are the Deliverer's to paste; they wake the agent.
+	if st.idleSince.IsZero() {
+		st.idleSince = now
+	}
+	idle := now.Sub(st.idleSince)
+	// Unread messages are the Deliverer's to send; they wake the agent.
 	if count, _, err := n.Store.InboxStats(ctx, a.Team, a.Name); err != nil || count > 0 {
 		return
 	}
 	n.checkStall(ctx, a, st, idle, now)
 }
 
-// checkStall reminds a worker that has sat at its prompt for idle, with no
-// unread messages, that its in-progress tasks are still open. After
-// stallReminders reminders StallRepeat apart it tells the leader once.
 func (n *Nudger) checkStall(ctx context.Context, a model.Agent, st *nudgeState, idle time.Duration, now time.Time) {
 	if idle < n.StallAfter {
 		return
@@ -205,16 +175,15 @@ func (n *Nudger) checkStall(ctx context.Context, a model.Agent, st *nudgeState, 
 		text := fmt.Sprintf("Your open execution task(s) in team %s need follow-up: %s. Continue them; if you are waiting "+
 			"on someone or a future event, record `task progress --state waiting --reason ... --next-action ...` with its registered checkpoint or request; otherwise report the current stage and continue authorized work. Tell the leader with "+
 			"`team-worker inbox send %s %s \"...\"`.", a.Team, taskList, a.Team, leader.Name)
-		if err := n.Type(a.Target, text); err != nil {
+		if err := n.Send(ctx, a, text); err != nil {
 			n.Log.Warn("stall reminder failed", "team", a.Team, "agent", a.Name, "err", err)
 			return
 		}
 		n.Log.Info("reminded stalled agent", "team", a.Team, "agent", a.Name, "tasks", st.stallTasks)
 		st.stallNudges, st.stallAt = st.stallNudges+1, now
-		st.screen = ""
 		return
 	}
-	content := fmt.Sprintf("%s has sat idle at its prompt for %s with open execution task(s) %s and did not react "+
+	content := fmt.Sprintf("%s has sat idle for %s with open execution task(s) %s and did not react "+
 		"to %d reminders. Check it with `team-worker agent screen %s %s`, then message it or reassign the task.",
 		a.Name, idle.Round(time.Minute), taskList, stallReminders, a.Team, a.Name)
 	if _, err := n.Store.Send(ctx, a.Team, store.SendInput{From: "team-worker", To: leader.Name, Content: content}); err != nil {
@@ -225,8 +194,6 @@ func (n *Nudger) checkStall(ctx context.Context, a model.Agent, st *nudgeState, 
 	st.stallReported = true
 }
 
-// checkCoordination asks an idle leader to account for executable or unexplained work.
-// Unreviewed waits need a scope review; reviewed waits and completed batches may rest.
 func (n *Nudger) checkCoordination(ctx context.Context, a model.Agent, st *nudgeState, now time.Time) {
 	agents, err := n.Store.ListAgents(ctx, a.Team)
 	if err != nil {
@@ -286,7 +253,7 @@ func (n *Nudger) checkCoordination(ctx context.Context, a model.Agent, st *nudge
 	}
 	if st.stallNudges == 0 {
 		text := fmt.Sprintf("Idle coordination review for team %s: %s. For each waiting scope, inspect the remaining deliverables and evidence, split out independent authorized work, then use `team-worker task review-wait` with the current wait version and review evidence only if the remaining work truly needs the trigger. Merely filling in waiting fields does not complete this review. Check whether authorized independent work can proceed. Before ending the turn, record each open task's stage or waiting reason, next action and registered checkpoint/request with `team-worker task progress`. Respect scheduled windows; do not run future observations early. Members with completed batches may remain on standby.", a.Team, strings.Join(issues, "; "))
-		if err := n.Type(a.Target, text); err != nil {
+		if err := n.Send(ctx, a, text); err != nil {
 			n.Log.Warn("coordination reminder failed", "team", a.Team, "err", err)
 			return
 		}
@@ -305,10 +272,6 @@ func (n *Nudger) checkCoordination(ctx context.Context, a model.Agent, st *nudge
 	st.stallReported = true
 }
 
-// checkBlocked tells the leader once when an agent has sat on a question or
-// permission prompt for StallAfter: nothing typed reaches it there, and only
-// someone at its terminal can answer. A blocked leader is escalated to the
-// operator inbox so a human can intervene.
 func (n *Nudger) checkBlocked(ctx context.Context, a model.Agent, st *nudgeState, now time.Time) {
 	if st.blockedSince.IsZero() {
 		st.blockedSince = now
@@ -321,8 +284,8 @@ func (n *Nudger) checkBlocked(ctx context.Context, a model.Agent, st *nudgeState
 		return
 	}
 	if leader.Name == a.Name {
-		content := fmt.Sprintf("%s (team leader) has been stopped at a question or permission prompt for %s. Look at it with "+
-			"`team-worker agent screen %s %s`; someone at its terminal has to answer, or restart it.",
+		content := fmt.Sprintf("%s (team leader) has been blocked on a question or permission request for %s. Look at it with "+
+			"`team-worker agent screen %s %s` or restart it.",
 			a.Name, now.Sub(st.blockedSince).Round(time.Minute), a.Team, a.Name)
 		if _, err := n.Store.Send(ctx, a.Team, store.SendInput{From: "team-worker", To: store.OperatorInbox, Content: content}); err != nil {
 			n.Log.Warn("blocked leader report failed", "team", a.Team, "agent", a.Name, "err", err)
@@ -332,8 +295,8 @@ func (n *Nudger) checkBlocked(ctx context.Context, a model.Agent, st *nudgeState
 		st.blockedReported = true
 		return
 	}
-	content := fmt.Sprintf("%s has been stopped at a question or permission prompt for %s. Look at it with "+
-		"`team-worker agent screen %s %s`; someone at its terminal has to answer, or restart it.",
+	content := fmt.Sprintf("%s has been blocked on a question or permission request for %s. Look at it with "+
+		"`team-worker agent screen %s %s` or restart it.",
 		a.Name, now.Sub(st.blockedSince).Round(time.Minute), a.Team, a.Name)
 	if _, err := n.Store.Send(ctx, a.Team, store.SendInput{From: "team-worker", To: leader.Name, Content: content}); err != nil {
 		n.Log.Warn("blocked report failed", "team", a.Team, "agent", a.Name, "err", err)
@@ -341,20 +304,4 @@ func (n *Nudger) checkBlocked(ctx context.Context, a model.Agent, st *nudgeState
 	}
 	n.Log.Info("reported blocked agent to the leader", "team", a.Team, "agent", a.Name)
 	st.blockedReported = true
-}
-
-// screenIdle judges an agent whose CLI reports no activity by its screen:
-// a working CLI redraws its progress, so a screen unchanged for IdleFor means
-// the agent is waiting.
-func (n *Nudger) screenIdle(a model.Agent, st *nudgeState, now time.Time) bool {
-	screen, err := n.Screen(a.Target)
-	if err != nil {
-		return false
-	}
-	title, _ := n.Title(a.Target)
-	if seen := screen + "\x00" + title; seen != st.screen {
-		st.screen, st.stableSince = seen, now
-		return false
-	}
-	return now.Sub(st.stableSince) >= n.IdleFor
 }

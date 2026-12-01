@@ -63,10 +63,10 @@ func parse(data []byte, fallbackName, source string) (Template, error) {
 		t.Name = fallbackName
 	}
 	if len(t.Command) == 0 {
-		t.Command = []string{"claude"}
+		t.Command = []string{"codex"}
 	}
 	if t.Backend == "" {
-		t.Backend = "tmux"
+		t.Backend = "app-server"
 	}
 	if t.Leader.Name == "" {
 		return Template{}, fmt.Errorf("template %s: [template.leader] needs a name", t.Name)

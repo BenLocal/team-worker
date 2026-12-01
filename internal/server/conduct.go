@@ -84,4 +84,10 @@ func (s *Server) Close() {
 	c.mu.Unlock()
 	c.wg.Wait()
 	s.memory.reflectWG.Wait()
+	if s.appServer != nil {
+		s.appServer.Close()
+	}
+	if s.transcripts != nil {
+		_ = s.transcripts.Close()
+	}
 }

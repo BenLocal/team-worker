@@ -100,7 +100,7 @@ Use the skill when its description applies. The Git snapshot reference is includ
 
 ### Start and direct workers
 
-- Start one agent per owner: `team-worker spawn tmux --team {{.Team}} -n <name> --agent-type <role> --task "<role and deliverables>"`. Use `--task-file <path>` for long instructions, append `-- codex` (or another CLI) to run something other than claude, and pass `--cwd <dir>` to work in a project instead of the agent's own directory.
+- Start one agent per owner: `team-worker spawn --team {{.Team}} -n <name> --agent-type <role> --task "<role and deliverables>"`. Use `--task-file <path>` for long instructions, append `-- codex --model <model>` when overriding Codex options, and pass `--cwd <dir>` to work in a project instead of the agent's own directory.
 - Add `--dry-run` to see the command and first prompt before starting; `--replace` restarts an agent that is already running.
 - Reuse an existing member and its session when it fits the work. Send the goal, changed constraints and pointers to relevant tasks, files or commits rather than copying the full history into each message.
 - Message one member with `team-worker inbox send {{.Team}} <name> "<text>"`, everyone with `team-worker inbox broadcast {{.Team}} "<text>"`.

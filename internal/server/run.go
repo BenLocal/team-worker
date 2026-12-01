@@ -10,6 +10,7 @@ import (
 	"github.com/benlocal/team-worker/internal/client"
 	"github.com/benlocal/team-worker/internal/config"
 	"github.com/benlocal/team-worker/internal/runner"
+	"github.com/benlocal/team-worker/internal/transcript"
 )
 
 // SetRunner tells the server where agents it starts keep their data and
@@ -17,6 +18,14 @@ import (
 // the configured data directory and the CLI next to this executable.
 func (s *Server) SetRunner(dataDir, workerBin string) {
 	s.runDataDir, s.workerBin = dataDir, workerBin
+	if dataDir != "" && s.transcripts == nil {
+		ts, err := transcript.Open(config.TranscriptDBPath(dataDir))
+		if err != nil {
+			s.log.Warn("open transcript database", "path", config.TranscriptDBPath(dataDir), "err", err)
+		} else {
+			s.transcripts = ts
+		}
+	}
 }
 
 // runEnv is what the runner gets: this server's API in process, so spawning
@@ -30,7 +39,7 @@ func (s *Server) runEnv() runner.Env {
 	if bin == "" {
 		bin = workerBin()
 	}
-	return runner.Env{Client: LocalClient(s), DataDir: dataDir, WorkerBin: bin, LockPersonal: s.lockPersonal}
+	return runner.Env{Client: LocalClient(s), AppServer: s.appServer, Transcripts: s.transcripts, DataDir: dataDir, WorkerBin: bin, LockPersonal: s.lockPersonal}
 }
 
 // workerBin finds the team-worker CLI: next to this executable, then in PATH.

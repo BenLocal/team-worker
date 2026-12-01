@@ -55,7 +55,7 @@ func TestListAndLoadUserTemplates(t *testing.T) {
 	if tmpl.Env["SHARED"] != "1" || tmpl.Agents[0].Env["ROLE"] != "dev" {
 		t.Fatalf("env: %+v %+v", tmpl.Env, tmpl.Agents[0].Env)
 	}
-	if tmpl.Command[0] != "claude" || tmpl.Backend != "tmux" || tmpl.Agents[0].Command[0] != "codex" {
+	if tmpl.Command[0] != "codex" || tmpl.Backend != "app-server" || tmpl.Agents[0].Command[0] != "codex" {
 		t.Fatalf("defaults: %+v", tmpl)
 	}
 	byPath, err := Load(filepath.Join(dir, "pair.toml"), "/nonexistent")

@@ -7,30 +7,26 @@ import (
 	"sync"
 	"time"
 
+	"github.com/benlocal/team-worker/internal/appserver"
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/store"
-	"github.com/benlocal/team-worker/internal/tmux"
 )
 
-// Deliverer runs one goroutine per running tmux agent on this machine. Each
-// takes the agent's new messages as soon as they reach its inbox and pastes
-// them into the agent's pane, as ClawTeam's runtime watch does, without
-// reading the screen. An agent whose hooks report it working is left to its
-// hooks, and one they report blocked on a prompt is left alone. A sender's
-// messages are pasted at most once every Throttle; later ones stay in the
-// inbox and go with the next paste, which also lets a hook that runs
-// meanwhile take them.
+// Deliverer runs one goroutine per running app-server agent on this machine.
+// Each takes the agent's new messages as soon as they reach its inbox and
+// delivers them to the agent's Codex app-server thread. An agent currently
+// working or blocked waits until its turn finishes (which updates activity to
+// waiting and wakes this watcher).
 type Deliverer struct {
 	Store *store.Store
 	Hub   *Hub
 	Log   *slog.Logger
-	// Paste and Alive reach the agent's pane; tests replace them.
-	Paste func(pane, text string) error
-	Alive func(pane string) bool
+	// Send and Alive reach the agent's app-server; tests replace them.
+	Send  func(ctx context.Context, a model.Agent, text string) error
+	Alive func(a model.Agent) bool
 	Now   func() time.Time
-	// Throttle separates pastes of one sender's messages. StartupGrace keeps
-	// pastes away from an agent whose CLI may still be taking its first
-	// prompt.
+	// Throttle separates deliveries of one sender's messages. StartupGrace
+	// keeps deliveries away from an agent still running its initial prompt.
 	Throttle     time.Duration
 	StartupGrace time.Duration
 
@@ -39,9 +35,25 @@ type Deliverer struct {
 	wg      sync.WaitGroup
 }
 
-func NewDeliverer(st *store.Store, hub *Hub, log *slog.Logger) *Deliverer {
-	return &Deliverer{Store: st, Hub: hub, Log: log, Paste: tmux.Paste, Alive: paneAlive, Now: time.Now,
-		Throttle: 30 * time.Second, StartupGrace: 15 * time.Second, workers: map[string]context.CancelFunc{}}
+func NewDeliverer(st *store.Store, hub *Hub, mgr *appserver.Manager, log *slog.Logger) *Deliverer {
+	return &Deliverer{
+		Store: st,
+		Hub:   hub,
+		Log:   log,
+		Send: func(ctx context.Context, a model.Agent, text string) error {
+			if mgr == nil {
+				return fmt.Errorf("app-server manager is not configured")
+			}
+			return mgr.SendMessage(ctx, a.Team+"/"+a.Name, a.RunID, text)
+		},
+		Alive: func(a model.Agent) bool {
+			return mgr != nil && mgr.Alive(a.Team+"/"+a.Name, a.RunID)
+		},
+		Now:          time.Now,
+		Throttle:     30 * time.Second,
+		StartupGrace: 15 * time.Second,
+		workers:      map[string]context.CancelFunc{},
+	}
 }
 
 // DeliverInterval is how often the daemon looks for agents that started or
@@ -81,8 +93,7 @@ func (d *Deliverer) Run(ctx context.Context) {
 }
 
 // Sync starts a goroutine for each new agent run and stops those of runs
-// that ended. A run is keyed by its pane too, since a keepalive restart may
-// reuse the run in another pane.
+// that ended.
 func (d *Deliverer) Sync(ctx context.Context) {
 	agents, err := d.Store.RunningAgents(ctx)
 	if err != nil {
@@ -92,8 +103,8 @@ func (d *Deliverer) Sync(ctx context.Context) {
 	defer d.mu.Unlock()
 	want := map[string]model.Agent{}
 	for _, a := range agents {
-		if a.Nudge && a.Backend == "tmux" && a.Target != "" {
-			want[a.Team+"/"+a.Name+"/"+a.RunID+"/"+a.Target] = a
+		if a.Nudge && a.Backend == model.BackendAppServer {
+			want[a.Team+"/"+a.Name+"/"+a.RunID] = a
 		}
 	}
 	for key, cancel := range d.workers {
@@ -140,20 +151,13 @@ func (d *Deliverer) watch(ctx context.Context, a model.Agent) {
 	}
 }
 
-// deliver pastes a's due messages and returns when to look again for
-// messages it held back; 0 means on the next change only.
+// deliver sends a's due messages and returns when to look again for messages
+// it held back; 0 means on the next change only.
 func (d *Deliverer) deliver(ctx context.Context, run model.Agent, last map[string]time.Time) time.Duration {
-	// Re-read the agent: its activity changes during the run, and each change
-	// is a write that wakes the goroutine.
 	a, err := d.Store.GetAgent(ctx, run.Team, run.Name)
-	if err != nil || a.RunID != run.RunID || a.Target != run.Target {
+	if err != nil || a.RunID != run.RunID {
 		return 0
 	}
-	// Hooks hand messages to a working agent, at its next tool call or in
-	// its Stop hook. A paste taken past a Stop hook that waits for messages
-	// would sit unread until the hook times out, minutes later. A blocked
-	// agent shows a question or permission prompt that a paste would
-	// answer; its messages wait until it works or waits again.
 	if a.Activity == model.ActivityWorking || a.Activity == model.ActivityBlocked {
 		return 0
 	}
@@ -179,31 +183,23 @@ func (d *Deliverer) deliver(ctx context.Context, run model.Agent, last map[strin
 	if !due {
 		return next
 	}
-	// Taking messages for a pane that is gone would lose them.
-	if !d.Alive(a.Target) {
+	if !d.Alive(a) {
 		return time.Second
 	}
-	// A failed paste puts the messages back; marking their senders as tried
-	// keeps a broken pane from being retried more than once per Throttle.
 	var retry time.Duration
 	err = d.Store.ReceiveWith(ctx, a.Team, a.Name, "", 50, func(msgs []model.Message) error {
 		for _, m := range msgs {
 			last[m.From] = now
 		}
-		if err := d.Paste(a.Target, model.FormatMessages(a.Team, msgs)); err != nil {
+		if err := d.Send(ctx, a, model.FormatMessages(a.Team, msgs)); err != nil {
 			retry = d.Throttle
-			return fmt.Errorf("paste %d message(s): %w", len(msgs), err)
+			return fmt.Errorf("deliver %d message(s): %w", len(msgs), err)
 		}
-		d.Log.Info("pasted messages", "team", a.Team, "agent", a.Name, "messages", len(msgs))
+		d.Log.Info("delivered messages", "team", a.Team, "agent", a.Name, "messages", len(msgs))
 		return nil
 	})
 	if err != nil {
 		d.Log.Warn("message delivery failed", "team", a.Team, "agent", a.Name, "err", err)
 	}
 	return retry
-}
-
-func paneAlive(pane string) bool {
-	exists, dead, _ := tmux.PaneState(pane)
-	return exists && !dead
 }

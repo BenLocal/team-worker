@@ -9,55 +9,43 @@ import (
 	"github.com/benlocal/team-worker/internal/model"
 )
 
-// fakeTmux puts a tmux on PATH whose only pane is %0, started as pid 200 and
-// alive; it records every kill-pane in the returned file.
-func fakeTmux(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	kills := filepath.Join(dir, "kills")
-	script := `#!/bin/sh
-case "$1" in
-display-message) [ "$4" = "%0" ] && echo "%0 0 200" && exit 0; echo "can't find pane: $4" >&2; exit 1 ;;
-kill-pane) echo "$3" >> "` + kills + `"; exit 0 ;;
-esac
-exit 1
-`
-	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
+func TestProbe(t *testing.T) {
+	self := os.Getpid()
+	cases := []struct {
+		name  string
+		agent model.Agent
+		alive bool
+		known bool
+	}{
+		{"app-server alive", model.Agent{Backend: model.BackendAppServer, PID: self}, true, true},
+		{"app-server no pid", model.Agent{Backend: model.BackendAppServer}, false, false},
+		{"subprocess alive", model.Agent{Backend: "subprocess", PID: self}, true, true},
+		{"tmux removed", model.Agent{Backend: "tmux", Target: "%0", PID: self}, false, true},
+		{"unknown backend", model.Agent{Backend: "other", PID: self}, false, false},
 	}
-	t.Setenv("PATH", dir)
-	return kills
+	for _, tc := range cases {
+		alive, known := Probe(tc.agent)
+		if alive != tc.alive || known != tc.known {
+			t.Errorf("%s: Probe = (%v, %v), want (%v, %v)", tc.name, alive, known, tc.alive, tc.known)
+		}
+	}
 }
 
-func TestTmuxPaneOwnership(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		agent     model.Agent
-		wantAlive bool
-		wantKill  bool
-	}{
-		{"own pane", model.Agent{Backend: "tmux", Target: "%0", PID: 200}, true, true},
-		{"pid not recorded", model.Agent{Backend: "tmux", Target: "%0"}, true, true},
-		// After a tmux server restart %0 belongs to whoever was started first.
-		{"reused pane id", model.Agent{Backend: "tmux", Target: "%0", PID: 100}, false, false},
-		{"pane gone", model.Agent{Backend: "tmux", Target: "%7", PID: 200}, false, false},
-		{"no pane", model.Agent{Backend: "tmux"}, false, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			kills := fakeTmux(t)
-			if alive, _ := Probe(tc.agent); alive != tc.wantAlive {
-				t.Fatalf("Probe alive = %v, want %v", alive, tc.wantAlive)
-			}
-			if err := Stop(tc.agent); err != nil {
-				t.Fatalf("Stop: %v", err)
-			}
-			data, _ := os.ReadFile(kills)
-			if killed := strings.TrimSpace(string(data)) != ""; killed != tc.wantKill {
-				t.Fatalf("kill-pane called = %v (%q), want %v", killed, data, tc.wantKill)
-			}
-			if _, err := Screen(tc.agent, 0); tc.wantAlive == (err != nil && strings.Contains(err.Error(), "closed")) {
-				t.Fatalf("Screen error = %v with alive %v", err, tc.wantAlive)
-			}
-		})
+func TestScreen(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "agent.log")
+	var lines []string
+	for i := 0; i < 80; i++ {
+		lines = append(lines, "line")
+	}
+	lines[len(lines)-1] = "last-line"
+	if err := os.WriteFile(logPath, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Screen(model.Agent{Backend: model.BackendAppServer, Target: logPath}, 0)
+	if err != nil {
+		t.Fatalf("Screen failed: %v", err)
+	}
+	if !strings.HasSuffix(out, "last-line") {
+		t.Fatalf("expected last-line at end of screen, got %q", out)
 	}
 }

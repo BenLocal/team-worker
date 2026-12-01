@@ -44,6 +44,9 @@ func Launch(ctx context.Context, e Env, in LaunchRequest) (LaunchResult, error) 
 	if backend == "" {
 		backend = tmpl.Backend
 	}
+	if backend == "" {
+		backend = model.BackendAppServer
+	}
 	c := e.Client
 	leader := tmpl.Leader
 

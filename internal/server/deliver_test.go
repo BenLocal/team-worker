@@ -46,20 +46,20 @@ func newDeliverFixture(t *testing.T) (*Deliverer, *store.Store, *pastePane, *tim
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "alice", Backend: "tmux", Target: "%1", Nudge: true,
-		Command: []string{"dsh", "tui"}}); err != nil {
+	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "alice", Backend: model.BackendAppServer, Target: "/tmp/alice.log", Nudge: true,
+		Command: []string{"codex"}}); err != nil {
 		t.Fatal(err)
 	}
 	pane := &pastePane{}
 	now := time.Now().Add(time.Minute)
-	d := NewDeliverer(st, hub, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	d.Paste = func(_, text string) error {
+	d := NewDeliverer(st, hub, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d.Send = func(_ context.Context, _ model.Agent, text string) error {
 		pane.mu.Lock()
 		defer pane.mu.Unlock()
 		pane.texts = append(pane.texts, text)
 		return nil
 	}
-	d.Alive = func(string) bool {
+	d.Alive = func(model.Agent) bool {
 		pane.mu.Lock()
 		defer pane.mu.Unlock()
 		return !pane.dead
@@ -159,7 +159,7 @@ func TestDeliverWatchesEachTypingAgentAndPastesOnArrival(t *testing.T) {
 	d, st, pane, _ := newDeliverFixture(t)
 	ctx := context.Background()
 	// bob forbids typing, so he gets no goroutine.
-	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "bob", Backend: "tmux", Target: "%2"}); err != nil {
+	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "bob", Backend: model.BackendAppServer, Target: "/tmp/bob.log"}); err != nil {
 		t.Fatal(err)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
@@ -227,19 +227,19 @@ func TestDeliverKeepsMessagesWhenThePasteFails(t *testing.T) {
 	ctx := context.Background()
 	send(t, st, "leader", "first")
 	send(t, st, "bob", "second")
-	paste := d.Paste
-	d.Paste = func(string, string) error { return errors.New("tmux went away") }
+	sendFn := d.Send
+	d.Send = func(context.Context, model.Agent, string) error { return errors.New("app-server went away") }
 	last := map[string]time.Time{}
-	// The senders count as tried, so a failing pane is not hammered.
+	// The senders count as tried, so a failing agent is not hammered.
 	if retry := d.deliver(ctx, alice(t, st), last); retry != d.Throttle {
-		t.Fatalf("retry after a failed paste: %s, want %s", retry, d.Throttle)
+		t.Fatalf("retry after a failed delivery: %s, want %s", retry, d.Throttle)
 	}
 	if n := unread(t, st); n != 2 {
-		t.Fatalf("a failed paste must leave the messages in the inbox, %d left", n)
+		t.Fatalf("a failed delivery must leave the messages in the inbox, %d left", n)
 	}
 	send(t, st, "leader", "third")
 
-	d.Paste = paste
+	d.Send = sendFn
 	*now = now.Add(d.Throttle)
 	d.deliver(ctx, alice(t, st), last)
 	got := pane.pasted()

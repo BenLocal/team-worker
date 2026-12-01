@@ -33,15 +33,16 @@ func newNudgeFixture(t *testing.T, nudge bool) (*Nudger, *store.Store, *fakePane
 	ctx := context.Background()
 	st.CreateTeam(ctx, store.CreateTeamInput{Name: "demo", LeaderName: "leader"})
 	st.AddMember(ctx, "demo", store.AddMemberInput{Name: "alice"})
-	st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "alice", Backend: "tmux", Target: "%1", Nudge: nudge,
-		Command: []string{"claude"}})
+	st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "alice", Backend: model.BackendAppServer, Target: "/tmp/alice.log", Nudge: nudge,
+		Command: []string{"codex"}})
 
 	pane := &fakePane{screen: claudeIdle}
 	now := time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC)
-	n := NewNudger(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	n.Screen = func(string) (string, error) { return pane.screen, nil }
-	n.Title = func(string) (string, error) { return "", nil }
-	n.Type = func(_, text string) error { pane.typed = append(pane.typed, text); return nil }
+	n := NewNudger(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	n.Send = func(_ context.Context, _ model.Agent, text string) error {
+		pane.typed = append(pane.typed, text)
+		return nil
+	}
 	n.Now = func() time.Time { return now }
 	return n, st, pane, &now
 }
@@ -155,7 +156,7 @@ func TestNoStallReminderWhenWorkingOrWithoutTask(t *testing.T) {
 func TestLeaderMayWaitForWorkingMembers(t *testing.T) {
 	n, st, pane, now := newNudgeFixture(t, true)
 	ctx := context.Background()
-	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "leader", Backend: "tmux", Target: "%2", Nudge: true,
+	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "leader", Backend: model.BackendAppServer, Target: "%2", Nudge: true,
 		Command: []string{"claude"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +221,7 @@ func TestAgentStuckOnAPromptIsReportedOnce(t *testing.T) {
 
 func TestLeaderStuckOnAPromptIsNotReportedToItself(t *testing.T) {
 	n, st, _, now := newNudgeFixture(t, true)
-	if _, err := st.RegisterAgent(context.Background(), model.Agent{Team: "demo", Name: "leader", Backend: "tmux",
+	if _, err := st.RegisterAgent(context.Background(), model.Agent{Team: "demo", Name: "leader", Backend: model.BackendAppServer,
 		Target: "%2", Nudge: true, Command: []string{"claude"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +288,7 @@ func TestRegisteredWaitAndGoalDoNotCauseStallReminder(t *testing.T) {
 func TestIdleLeaderReviewsUnreportedWorkOnceThenEscalates(t *testing.T) {
 	n, st, pane, now := newNudgeFixture(t, true)
 	ctx := context.Background()
-	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "leader", Backend: "tmux", Target: "%2", Nudge: true, Command: []string{"codex"}}); err != nil {
+	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "leader", Backend: model.BackendAppServer, Target: "%2", Nudge: true, Command: []string{"codex"}}); err != nil {
 		t.Fatal(err)
 	}
 	task := startTask(t, st, "leader")
@@ -318,7 +319,7 @@ func TestIdleTeamMayWaitForRegisteredFutureWindows(t *testing.T) {
 	n, st, pane, now := newNudgeFixture(t, true)
 	ctx := context.Background()
 	st.Now = func() time.Time { return *now }
-	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "leader", Backend: "tmux", Target: "%2", Nudge: true, Command: []string{"codex"}}); err != nil {
+	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "leader", Backend: model.BackendAppServer, Target: "%2", Nudge: true, Command: []string{"codex"}}); err != nil {
 		t.Fatal(err)
 	}
 	task := startTask(t, st, "alice")
@@ -352,7 +353,7 @@ func TestUnreviewedWaitRequiresLeaderReview(t *testing.T) {
 	n, st, pane, now := newNudgeFixture(t, true)
 	ctx := context.Background()
 	st.Now = func() time.Time { return *now }
-	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "leader", Backend: "tmux", Target: "%2", Nudge: true, Command: []string{"codex"}}); err != nil {
+	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "leader", Backend: model.BackendAppServer, Target: "%2", Nudge: true, Command: []string{"codex"}}); err != nil {
 		t.Fatal(err)
 	}
 	task := startTask(t, st, "alice")
@@ -379,7 +380,7 @@ func TestReviewedWaitDoesNotSuppressIndependentTask(t *testing.T) {
 	n, st, pane, now := newNudgeFixture(t, true)
 	ctx := context.Background()
 	st.Now = func() time.Time { return *now }
-	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "leader", Backend: "tmux", Target: "%2", Nudge: true, Command: []string{"codex"}}); err != nil {
+	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "leader", Backend: model.BackendAppServer, Target: "%2", Nudge: true, Command: []string{"codex"}}); err != nil {
 		t.Fatal(err)
 	}
 	task := startTask(t, st, "alice")

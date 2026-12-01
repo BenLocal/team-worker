@@ -132,7 +132,10 @@ func SocketPath(dataDir string) string {
 	return filepath.Join(dataDir, "team-workerd.sock")
 }
 
-func DBPath(dataDir string) string   { return filepath.Join(dataDir, "team-worker.db") }
+func DBPath(dataDir string) string { return filepath.Join(dataDir, "team-worker.db") }
+func TranscriptDBPath(dataDir string) string {
+	return filepath.Join(dataDir, "transcripts.db")
+}
 func LockPath(dataDir string) string { return filepath.Join(dataDir, "team-workerd.lock") }
 func LogPath(dataDir string) string  { return filepath.Join(dataDir, "team-workerd.log") }
 

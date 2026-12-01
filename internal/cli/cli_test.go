@@ -330,6 +330,7 @@ func TestLaunchValidatesBeforeCreatingTeam(t *testing.T) {
 	tmpl := filepath.Join(dir, "t.toml")
 	os.WriteFile(tmpl, []byte(`
 [template]
+backend = "subprocess"
 command = ["sh"]
 [template.env]
 TOKEN = "${NOT_SET_ANYWHERE}"
@@ -342,6 +343,7 @@ name = "lead"
 	}
 	os.WriteFile(tmpl, []byte(`
 [template]
+backend = "subprocess"
 command = ["no-such-agent-cli-xyz"]
 [template.leader]
 name = "lead"

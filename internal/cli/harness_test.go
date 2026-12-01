@@ -120,7 +120,7 @@ func TestHarnessConductorDrivesARunToShip(t *testing.T) {
 	var spawned, stopped []string
 	// Fake agents use this test's PID, so they look alive until "stopped".
 	spawn := func(ctx context.Context, team, name, role, cli, prompt string) error {
-		if !strings.Contains(prompt, "Harness run "+run) || cli != "claude" {
+		if !strings.Contains(prompt, "Harness run "+run) || cli != "codex" {
 			t.Errorf("spawn %s: cli %q prompt %q", name, cli, prompt)
 		}
 		if _, err := h.api.AddMember(ctx, team, store.AddMemberInput{Name: name, AgentType: role}); err != nil {

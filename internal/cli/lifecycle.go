@@ -158,7 +158,7 @@ func (a *app) shutdownReplyCmd(use string, msgType model.MessageType, short stri
 
 func (a *app) agentCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "agent", Short: "Spawned agent processes"}
-	cmd.AddCommand(a.agentListCmd(), a.agentStopCmd(), a.agentScreenCmd(), a.agentPromptCmd(), a.agentResumeCmd(), a.agentRestoreCmd(), a.agentProtocolCmd())
+	cmd.AddCommand(a.agentListCmd(), a.agentStopCmd(), a.agentScreenCmd(), a.agentTranscriptCmd(), a.agentPromptCmd(), a.agentResumeCmd(), a.agentRestoreCmd(), a.agentProtocolCmd())
 	return cmd
 }
 
@@ -231,7 +231,7 @@ func (a *app) agentScreenCmd() *cobra.Command {
 	var lines int
 	cmd := &cobra.Command{
 		Use:   "screen TEAM NAME",
-		Short: "Print what an agent's terminal (or subprocess log) currently shows",
+		Short: "Print what an agent's output stream (or log) currently shows",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			text, err := a.client().AgentScreen(cmd.Context(), args[0], args[1], lines)
@@ -243,6 +243,35 @@ func (a *app) agentScreenCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().IntVarP(&lines, "lines", "l", 0, "Extra scrollback lines to include")
+	return cmd
+}
+
+func (a *app) agentTranscriptCmd() *cobra.Command {
+	var limit int
+	var threadID string
+	cmd := &cobra.Command{
+		Use:   "transcript TEAM NAME",
+		Short: "Print saved conversation history from the transcript database",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			out, err := a.client().AgentTranscript(cmd.Context(), args[0], args[1], threadID, limit)
+			if err != nil {
+				return a.fail(err)
+			}
+			a.emit(out, func(w io.Writer) {
+				if len(out.Messages) == 0 {
+					fmt.Fprintln(w, "No transcript messages recorded.")
+					return
+				}
+				for _, m := range out.Messages {
+					fmt.Fprintf(w, "[%s] %s (%s): %s\n", m.CreatedAt, m.Role, m.Kind, strings.TrimSpace(m.Content))
+				}
+			})
+			return nil
+		},
+	}
+	cmd.Flags().IntVarP(&limit, "limit", "n", 50, "Maximum number of messages to show")
+	cmd.Flags().StringVar(&threadID, "thread", "", "Filter by Codex thread ID")
 	return cmd
 }
 

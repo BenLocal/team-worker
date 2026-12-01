@@ -11,7 +11,9 @@ import (
 	"github.com/benlocal/team-worker/internal/agent"
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/proc"
+	"github.com/benlocal/team-worker/internal/runner"
 	"github.com/benlocal/team-worker/internal/store"
+	"github.com/benlocal/team-worker/internal/transcript"
 	"github.com/benlocal/team-worker/internal/usage"
 )
 
@@ -128,7 +130,7 @@ func (s *Server) terminate(ctx context.Context, team, name string) (model.AgentE
 		return model.AgentExit{}, err
 	}
 	if a.Status == model.AgentRunning {
-		if err := proc.Stop(a); err != nil {
+		if err := s.stopAgent(a); err != nil {
 			return model.AgentExit{}, err
 		}
 	}
@@ -150,8 +152,79 @@ func (s *Server) agentScreen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lines, _ := strconv.Atoi(r.URL.Query().Get("lines"))
+	if a.Backend == model.BackendAppServer && s.appServer != nil {
+		if text, ok := s.appServer.Screen(a.Team+"/"+a.Name, lines); ok {
+			respond(w, map[string]string{"agent": a.Name, "screen": text}, nil)
+			return
+		}
+	}
 	text, err := proc.Screen(a, lines)
 	respond(w, map[string]string{"agent": a.Name, "screen": text}, err)
+}
+
+func (s *Server) agentTranscript(w http.ResponseWriter, r *http.Request) {
+	team, name := r.PathValue("team"), r.PathValue("name")
+	threadID := r.URL.Query().Get("thread_id")
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if s.transcripts == nil {
+		respond(w, map[string]any{"team": team, "agent": name, "sessions": []transcript.Session{}, "messages": []transcript.Message{}}, nil)
+		return
+	}
+	sessions, err := s.transcripts.ListSessions(r.Context(), team, name, 20)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	messages, err := s.transcripts.ListMessages(r.Context(), team, name, threadID, limit)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	respond(w, map[string]any{"team": team, "agent": name, "sessions": sessions, "messages": messages}, nil)
+}
+
+func (s *Server) syncAgentInstructions(team, name, user string) {
+	if s.appServer == nil {
+		return
+	}
+	key := team + "/" + name
+	if _, ok := s.appServer.Get(key); !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	a, err := s.store.GetAgent(ctx, team, name)
+	if err != nil || a.Status != model.AgentRunning || a.Backend != model.BackendAppServer {
+		return
+	}
+	if user == "" {
+		user = s.memberUser(ctx, team, name)
+	}
+	instructions, err := runner.BuildMemberInstructions(ctx, LocalClient(s), team, name, user, a.Cwd)
+	if err != nil {
+		s.log.Warn("build updated instructions", "team", team, "agent", name, "err", err)
+		return
+	}
+	if err := s.appServer.UpdateInstructions(ctx, key, instructions); err != nil {
+		s.log.Warn("sync session instructions", "team", team, "agent", name, "err", err)
+	}
+}
+
+func (s *Server) syncTeamInstructions(team string) {
+	if s.appServer == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	agents, err := s.store.ListAgents(ctx, team)
+	if err != nil {
+		return
+	}
+	for _, a := range agents {
+		if a.Status == model.AgentRunning && a.Backend == model.BackendAppServer {
+			s.syncAgentInstructions(team, a.Name, s.memberUser(ctx, team, a.Name))
+		}
+	}
 }
 
 // syncCosts records the token totals of the team's agents' native sessions,

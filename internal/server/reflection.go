@@ -13,7 +13,6 @@ import (
 	"github.com/benlocal/team-worker/internal/config"
 	"github.com/benlocal/team-worker/internal/memory"
 	"github.com/benlocal/team-worker/internal/model"
-	"github.com/benlocal/team-worker/internal/proc"
 	"github.com/benlocal/team-worker/internal/runner"
 	"github.com/benlocal/team-worker/internal/store"
 )
@@ -264,20 +263,20 @@ func (s *Server) applyReflection(ctx context.Context, id model.MemoryIdentity, r
 	if sessionErr != nil && store.KindOf(sessionErr) != store.KindNotFound {
 		return model.Reflection{}, sessionErr
 	}
-	if stopErr := requireReflectionStop(rec, err == nil, session); stopErr != nil {
+	if stopErr := s.requireReflectionStop(rec, err == nil, session); stopErr != nil {
 		return model.Reflection{}, stopErr
 	}
 	return s.applyCandidate(id, revision, automatic)
 }
 
-func requireReflectionStop(rec model.Agent, found bool, session model.Session) error {
+func (s *Server) requireReflectionStop(rec model.Agent, found bool, session model.Session) error {
 	if !found {
 		return nil
 	}
 	if rec.Status == model.AgentRunning || session.KeepAlive && !rec.StopRequested {
 		return fmt.Errorf("%w: stop the member and keepalive before applying reflection", memory.ErrConflict)
 	}
-	if alive, known := proc.Probe(rec); !known || alive {
+	if alive, known := s.probeAgent(rec); !known || alive {
 		return fmt.Errorf("%w: member process has not been confirmed stopped", memory.ErrConflict)
 	}
 	return nil
@@ -291,7 +290,7 @@ func (s *Server) applyScheduledReflection(id model.MemoryIdentity, revision stri
 	if _, current := s.hub.Changed(); current != version {
 		return model.Reflection{}, memory.ErrConflict
 	}
-	if err := requireReflectionStop(rec, found, session); err != nil {
+	if err := s.requireReflectionStop(rec, found, session); err != nil {
 		return model.Reflection{}, err
 	}
 	return s.applyCandidate(id, revision, true)

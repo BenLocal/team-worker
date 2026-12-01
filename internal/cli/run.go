@@ -22,16 +22,18 @@ func (a *app) runCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run CLI [GOAL]",
 		Short: "Start an agent CLI under team-worker's lifecycle, creating its team when needed",
-		Long: "Starts CLI (claude, codex, gemini, …) as a member of --team, with GOAL as its\n" +
+		Long: "Starts CLI (codex) as a member of --team, with GOAL as its\n" +
 			"instructions. A missing team is created with the agent as its leader. With --resume\n" +
 			"and an existing team, the leader's saved session is resumed instead, e.g.\n" +
-			"  team-worker run claude \"Fix the login bug\"\n" +
-			"  team-worker run claude --resume",
+			"  team-worker run codex \"Fix the login bug\"\n" +
+			"  team-worker run codex --resume",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if backend != "tmux" && backend != "subprocess" {
-				return a.fail(fmt.Errorf("unknown backend '%s': use tmux or subprocess", backend))
+			validated, err := model.ValidateBackend(backend)
+			if err != nil {
+				return a.fail(err)
 			}
+			backend = validated
 			cli, goal := args[0], ""
 			if len(args) == 2 {
 				goal = args[1]
@@ -85,7 +87,7 @@ func (a *app) runCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVarP(&team, "team", "t", "default", "Team name")
-	f.StringVar(&backend, "backend", "tmux", "Backend: tmux or subprocess")
+	f.StringVar(&backend, "backend", model.BackendAppServer, "Backend: app-server or subprocess")
 	f.StringVarP(&profileName, "profile", "P", "", "Runtime profile")
 	addWorkspaceFlags(cmd, &repos)
 	f.BoolVar(&resume, "resume", false, "Resume the team leader's saved session when the team exists")

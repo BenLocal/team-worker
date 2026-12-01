@@ -20,7 +20,7 @@ var agentRuntime = map[string]bool{"supervise.go": true, "hook.go": true}
 // machine; they belong to team-workerd.
 var daemonOnly = []string{
 	"github.com/benlocal/team-worker/internal/spawn", "github.com/benlocal/team-worker/internal/proc",
-	"github.com/benlocal/team-worker/internal/tmux", "github.com/benlocal/team-worker/internal/runner",
+	"github.com/benlocal/team-worker/internal/appserver", "github.com/benlocal/team-worker/internal/runner",
 	"github.com/benlocal/team-worker/internal/memory", "github.com/benlocal/team-worker/internal/board/live", "github.com/benlocal/team-worker/internal/workspace",
 }
 

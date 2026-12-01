@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/benlocal/team-worker/internal/model"
+	"github.com/benlocal/team-worker/internal/transcript"
 )
 
 func (c *Client) GetSession(ctx context.Context, team, name, user string) (model.Session, error) {
@@ -104,4 +105,26 @@ func (c *Client) AgentProtocol(ctx context.Context, team, name string, in *model
 		method = http.MethodPost
 	}
 	return out, c.do(ctx, method, teamPath(team, "agents", name, "protocol"), nil, in, &out)
+}
+
+// AgentTranscriptResult is returned by AgentTranscript.
+type AgentTranscriptResult struct {
+	Team     string               `json:"team"`
+	Agent    string               `json:"agent"`
+	Sessions []transcript.Session `json:"sessions"`
+	Messages []transcript.Message `json:"messages"`
+}
+
+// AgentTranscript reads persisted conversation messages from the daemon's
+// dedicated transcript SQLite database.
+func (c *Client) AgentTranscript(ctx context.Context, team, name, threadID string, limit int) (AgentTranscriptResult, error) {
+	q := url.Values{}
+	if threadID != "" {
+		q.Set("thread_id", threadID)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	var out AgentTranscriptResult
+	return out, c.do(ctx, http.MethodGet, teamPath(team, "agents", name, "transcript"), q, nil, &out)
 }

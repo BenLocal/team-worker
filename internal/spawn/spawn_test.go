@@ -210,7 +210,7 @@ func TestBuildPromptPicksProtocolByRole(t *testing.T) {
 	if !strings.Contains(worker, "## Worker Loop Protocol") || strings.Contains(worker, "## Leader Protocol") {
 		t.Errorf("worker prompt has the wrong protocol:\n%s", worker)
 	}
-	if !strings.Contains(leader, "## Leader Protocol") || !strings.Contains(leader, "team-worker spawn tmux --team demo") ||
+	if !strings.Contains(leader, "## Leader Protocol") || !strings.Contains(leader, "team-worker spawn --team demo") ||
 		strings.Contains(leader, "## Worker Loop Protocol") || strings.Contains(leader, "inbox send demo lead") {
 		t.Errorf("leader prompt has the wrong protocol:\n%s", leader)
 	}

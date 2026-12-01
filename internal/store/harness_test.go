@@ -94,7 +94,7 @@ func TestHarnessGatesTakeARunToShip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.Phase != model.HarnessDiscuss || run.Attempt != 1 || run.MaxAttempts != 2 || run.AgentCount != 3 || run.CLI != "claude" {
+	if run.Phase != model.HarnessDiscuss || run.Attempt != 1 || run.MaxAttempts != 2 || run.AgentCount != 3 || run.CLI != "codex" {
 		t.Fatalf("run = %+v", run)
 	}
 	if _, err := s.StartHarness(ctx, "demo", StartHarnessInput{Goal: "again"}); KindOf(err) != KindConflict {

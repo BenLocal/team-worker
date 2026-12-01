@@ -28,7 +28,7 @@ func ApplyProfile(req *Request, explicit string) error {
 	}
 	if name == "" {
 		if !hasCommand {
-			req.Command = []string{"claude"}
+			req.Command = []string{"codex"}
 		}
 		return nil
 	}

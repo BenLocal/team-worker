@@ -18,7 +18,6 @@ import (
 	"github.com/benlocal/team-worker/internal/board/live"
 	"github.com/benlocal/team-worker/internal/chat"
 	"github.com/benlocal/team-worker/internal/config"
-	"github.com/benlocal/team-worker/internal/proc"
 	"github.com/benlocal/team-worker/internal/runner"
 	"github.com/benlocal/team-worker/internal/store"
 )
@@ -72,8 +71,6 @@ func Run(ctx context.Context, opts Options) error {
 	if err := st.PublishProtocol(ctx, runner.CoordinationVersion()); err != nil {
 		return fmt.Errorf("publish coordination protocol: %w", err)
 	}
-	// Every agent is started by this daemon, so its process is probed here.
-	st.Probe = proc.Probe
 
 	ln, err := listenUnix(opts.Socket)
 	if err != nil {
@@ -96,6 +93,8 @@ func Run(ctx context.Context, opts Options) error {
 	handler := New(st, log)
 	handler.SetRunner(opts.DataDir, "")
 	defer handler.Close()
+	// Every agent is started by this daemon, so its process is probed here.
+	st.Probe = handler.probeAgent
 	httpSrv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -109,9 +108,9 @@ func Run(ctx context.Context, opts Options) error {
 		web := http.NewServeMux()
 		web.HandleFunc(vikunjaHookRoute, handler.vikunjaHook)
 		if opts.Board {
-			// The daemon's board runs where the agents run, so it has live terminals.
+			// The daemon's board runs where the agents run, so it has live streams.
 			local := LocalClient(handler)
-			site, err := board.Site(local, accessKey, opts.WebBasePath, opts.BoardLinks, live.Handler(local))
+			site, err := board.Site(local, accessKey, opts.WebBasePath, opts.BoardLinks, live.Handler(local, handler.AppServer()))
 			if err != nil {
 				return err
 			}
@@ -150,13 +149,13 @@ func Run(ctx context.Context, opts Options) error {
 	workers.Go(func() { runVikunjaHooks(baseCtx, st, log) })
 	workers.Go(func() { runMaintenance(baseCtx, st, log) })
 	workers.Go(func() { runCostSync(baseCtx, handler, st, log) })
-	workers.Go(func() { NewNudger(st, log).Run(baseCtx) })
+	workers.Go(func() { NewNudger(st, handler.AppServer(), log).Run(baseCtx) })
 	workers.Go(func() {
 		ann := NewAnnouncer(st, log)
 		ann.Hub = handler.hub
 		ann.Run(baseCtx)
 	})
-	workers.Go(func() { NewDeliverer(st, handler.hub, log).Run(baseCtx) })
+	workers.Go(func() { NewDeliverer(st, handler.hub, handler.AppServer(), log).Run(baseCtx) })
 	workers.Go(func() { NewHookRunner(st, handler.hub, log).Run(baseCtx) })
 	workers.Go(func() { NewAutoReviewer(st, handler.hub, log).Run(baseCtx) })
 	workers.Go(func() {

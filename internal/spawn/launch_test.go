@@ -2,34 +2,39 @@ package spawn
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/benlocal/team-worker/internal/model"
 )
 
-// The launch file carries the environment and a command longer than tmux
-// takes on its command line, runs both and removes itself.
-func TestLaunchFileRunsLongCommand(t *testing.T) {
+func TestBuildRejectsTmuxAndSupportsAppServer(t *testing.T) {
 	dir := t.TempDir()
-	out := filepath.Join(dir, "out")
-	long := strings.Repeat("x", 40000)
-	command := "printf '%s %s' \"$TW_TEST_VAR\" " + shellQuote(long) + " > " + shellQuote(out)
-	path, err := writeLaunchFile(filepath.Join(dir, "run"), map[string]string{"TW_TEST_VAR": "set", "PATH": os.Getenv("PATH")}, command)
-	if err != nil {
+	mockCodex := filepath.Join(dir, "codex")
+	if err := os.WriteFile(mockCodex, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := exec.Command("sh", "-c", ". "+shellQuote(path)).CombinedOutput(); err != nil {
-		t.Fatalf("sourcing the launch file: %v: %s", err, res)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	if _, err := Build(Options{Backend: "tmux", Command: []string{"codex"}}); err == nil {
+		t.Fatal("expected tmux backend to be rejected")
 	}
-	got, err := os.ReadFile(out)
+
+	built, err := Build(Options{
+		Backend: model.BackendAppServer,
+		Command: []string{"codex", "--model", "gpt-5"},
+		Team:    "demo",
+		Agent:   "alice",
+		Cwd:     dir,
+	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Build app-server failed: %v", err)
 	}
-	if string(got) != "set "+long {
-		t.Fatalf("command output = %.40q…, want the variable and the long argument", got)
+	if len(built.Plan.Args) < 4 || built.Plan.Args[0] != "codex" || built.Plan.Args[1] != "app-server" {
+		t.Fatalf("unexpected Plan.Args: %v", built.Plan.Args)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("launch file still exists: %v", err)
+	if _, err := built.Start(); err == nil || !strings.Contains(err.Error(), "app-server") {
+		t.Fatalf("expected Built.Start to direct callers to app-server manager, got %v", err)
 	}
 }

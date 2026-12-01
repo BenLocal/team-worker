@@ -51,8 +51,12 @@ func Resume(ctx context.Context, e Env, in ResumeRequest) (Result, error) {
 	if in.Task != nil {
 		task = *in.Task
 	}
+	backend := session.Backend
+	if backend == "" || backend == "tmux" {
+		backend = model.BackendAppServer
+	}
 	return Spawn(ctx, e, Request{RequiredEnvKeys: session.EnvKeys, Team: in.Team, Name: in.Name, User: in.User,
-		Task: task, TaskSet: in.Task != nil, Command: session.Command, Backend: session.Backend, Cwd: session.Cwd,
+		Task: task, TaskSet: in.Task != nil, Command: session.Command, Backend: backend, Cwd: session.Cwd,
 		SkipPerms: session.SkipPermissions, KeepAlive: session.KeepAlive, MaxRestarts: session.MaxRestarts,
 		RestartDelay: time.Duration(session.RestartDelayMillis) * time.Millisecond, ResumeID: session.SessionID,
 		Replace: in.Replace, DryRun: in.DryRun, EnvLayers: layers})

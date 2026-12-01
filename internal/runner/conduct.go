@@ -33,7 +33,7 @@ type Conductor struct {
 func NewConductor(e Env, team string, poll time.Duration, log *slog.Logger) *Conductor {
 	return &Conductor{Client: e.Client, Team: team, Poll: poll, Log: log,
 		Spawn: func(ctx context.Context, team, name, role, cli, prompt string) error {
-			req := Request{Team: team, Name: name, AgentType: role, Backend: "tmux", KeepAlive: true,
+			req := Request{Team: team, Name: name, AgentType: role, Backend: model.BackendAppServer, KeepAlive: true,
 				Task: prompt, TaskSet: true, Command: []string{cli}, SkipPerms: true}
 			if err := ApplyProfile(&req, ""); err != nil {
 				return err
