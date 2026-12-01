@@ -2,8 +2,8 @@
 # instructions:
 #   shared: |
 #     请使用中文汇报进度。
-#   agents: [claude]
+#   agents: [codex]
 #   extra:
-#     claude: |
+#     codex: |
 #       完成任务后说明验证结果。
 instructions: {}

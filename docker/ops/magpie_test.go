@@ -12,7 +12,6 @@ import (
 
 // fakeMagpie puts a magpie script on PATH that records each call's arguments,
 // one call per line with arguments separated by tabs, and returns the log path.
-// With dsh true, a fake dsh is installed next to it.
 func fakeMagpie(t *testing.T) string {
 	t.Helper()
 	bin := t.TempDir()

@@ -21,7 +21,7 @@ func TestPromptEmptyConfigPreservesExistingProfileWithoutNetwork(t *testing.T) {
 func TestPromptInvalidFieldsRejectedBeforeNetwork(t *testing.T) {
 	t.Setenv("MAGPIE_WEB_KEY", "test")
 	for _, value := range []string{
-		`null`, `[]`, `{"typo": "x"}`, `{"shared": true}`, `{"agents": "claude"}`, `{"extra": {"claude": false}}`,
+		`null`, `[]`, `{"typo": "x"}`, `{"shared": true}`, `{"agents": "codex"}`, `{"extra": {"codex": false}}`,
 	} {
 		lib := newFakeLibrary(t)
 		path := writeFile(t, t.TempDir(), "prompt.yaml", `{"instructions": `+value+`}`)
@@ -36,9 +36,9 @@ func TestPromptInvalidFieldsRejectedBeforeNetwork(t *testing.T) {
 
 func TestPromptPartialConfigAndExplicitEmptyValuesPassThrough(t *testing.T) {
 	t.Setenv("MAGPIE_WEB_KEY", "test")
-	for _, value := range []string{`{"shared": ""}`, `{"agents": []}`, `{"extra": {"claude": ""}}`} {
+	for _, value := range []string{`{"shared": ""}`, `{"agents": []}`, `{"extra": {"codex": ""}}`} {
 		lib := newFakeLibrary(t)
-		lib.respond("GET /api/library", `{"instructions": {"agents": [{"agent": "claude"}]}}`)
+		lib.respond("GET /api/library", `{"instructions": {"agents": [{"agent": "codex"}]}}`)
 		lib.respond("POST /api/library/instructions/save", `{"result": {"problems": []}}`)
 		path := writeFile(t, t.TempDir(), "prompt.yaml", `{"instructions": `+value+`}`)
 		if err := configurePrompt(lib.server.URL, path, io.Discard); err != nil {
@@ -54,7 +54,7 @@ func TestPromptPartialConfigAndExplicitEmptyValuesPassThrough(t *testing.T) {
 
 func TestPromptUnknownAgentIsNotSaved(t *testing.T) {
 	lib := newFakeLibrary(t)
-	lib.respond("GET /api/library", `{"instructions": {"agents": [{"agent": "claude"}]}}`)
+	lib.respond("GET /api/library", `{"instructions": {"agents": [{"agent": "codex"}]}}`)
 	t.Setenv("MAGPIE_WEB_KEY", "test")
 	path := writeFile(t, t.TempDir(), "prompt.yaml", "instructions: {extra: {cluade: hello}}\n")
 	if err := configurePrompt(lib.server.URL, path, io.Discard); err == nil {

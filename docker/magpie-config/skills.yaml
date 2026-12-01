@@ -1,7 +1,7 @@
 # Sources are paths inside the container or repository URLs accepted by Magpie.
 # sources:
-#   - source: /workspace/aiclass-skills/skills
-#     agents: [claude]
+#   - source: /workspace/team-skills/skills
+#     agents: [codex]
 # The image exports agent-desktop's version-matched skills here, so every
 # agent can operate the container's virtual desktop.
 sources:

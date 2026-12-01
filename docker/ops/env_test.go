@@ -51,7 +51,7 @@ func TestEnvUpsertsVariablesAndWritesFiles(t *testing.T) {
 	lib.respond("GET /api/library", `{
 		"envAgents": [
 			{"id": "codex", "file": "/home/node/.codex/config.toml"},
-			{"id": "dsh", "no": "unsupported"}
+			{"id": "other-agent", "no": "unsupported"}
 		],
 		"env": [{"name": "EXISTING_VAR", "value": "old", "agents": ["codex"]}]
 	}`)
@@ -102,12 +102,12 @@ func TestEnvRejectsUnsupportedAgent(t *testing.T) {
 	lib.respond("GET /api/library", `{
 		"envAgents": [
 			{"id": "codex", "file": "/home/node/.codex/config.toml"},
-			{"id": "dsh", "no": "unsupported"}
+			{"id": "other-agent", "no": "unsupported"}
 		],
 		"env": []
 	}`)
 	t.Setenv("MAGPIE_WEB_KEY", "test")
-	path := writeFile(t, t.TempDir(), "env.yaml", "agents: [dsh]\nvars:\n  FOO: bar\n")
+	path := writeFile(t, t.TempDir(), "env.yaml", "agents: [other-agent]\nvars:\n  FOO: bar\n")
 	if err := configureEnv(lib.server.URL, path, io.Discard); err == nil {
 		t.Fatal("expected error for unsupported agent")
 	}

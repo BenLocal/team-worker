@@ -100,7 +100,7 @@ ENV PATH="/opt/team-worker/bin:/opt/venv/bin:${PATH}" HOME=/home/node TERM=xterm
     TEAM_WORKER_HTTP_ADDR=127.0.0.1:8082 TEAM_WORKER_BOARD=1 TEAM_WORKER_WEB_BASE_PATH=/team-worker \
     TEAM_WORKER_BOARD_LINKS="Magpie=/magpie/" \
     TEAM_WORKER_PROVIDERS_FILE=/etc/team-worker/providers.yaml \
-    DISABLE_AUTOUPDATER=1 MAGPIE_BUN=/usr/local/bin/bun \
+    MAGPIE_BUN=/usr/local/bin/bun \
     TEAM_WORKER_DESKTOP=1 DISPLAY=:99 DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/team-worker-desktop/bus \
     SAL_USE_VCLPLUGIN=gtk3 LANG=C.UTF-8
 COPY --from=magpie /magpie /usr/local/bin/magpie

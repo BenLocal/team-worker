@@ -56,13 +56,13 @@ func TestMCPFailedInstallIsNotCached(t *testing.T) {
 
 func TestMCPAllServersValidatedBeforeNetwork(t *testing.T) {
 	t.Setenv("MAGPIE_WEB_KEY", "test")
-	good := `{"name": "good", "transport": "stdio", "command": "python3", "agents": ["claude"]}`
+	good := `{"name": "good", "transport": "stdio", "command": "python3", "agents": ["codex"]}`
 	for _, invalid := range []string{
 		`{}`,
-		`{"name": "good2", "transport": "stdio", "command": "python3", "agents": ["claude"], "args": "wrong"}`,
-		`{"name": "good2", "transport": "stdio", "command": "python3", "agents": ["claude"], "env": {"KEY": false}}`,
-		`{"name": "good2", "transport": "stdio", "command": "python3", "agents": ["claude"], "url": "http://example.com"}`,
-		`{"name": "bad", "transport": "http", "url": "file:///tmp/mcp", "agents": ["claude"]}`,
+		`{"name": "good2", "transport": "stdio", "command": "python3", "agents": ["codex"], "args": "wrong"}`,
+		`{"name": "good2", "transport": "stdio", "command": "python3", "agents": ["codex"], "env": {"KEY": false}}`,
+		`{"name": "good2", "transport": "stdio", "command": "python3", "agents": ["codex"], "url": "http://example.com"}`,
+		`{"name": "bad", "transport": "http", "url": "file:///tmp/mcp", "agents": ["codex"]}`,
 	} {
 		lib := newFakeLibrary(t)
 		path := writeFile(t, t.TempDir(), "mcp.yaml", `{"servers": [`+good+`, `+invalid+`]}`)
@@ -76,9 +76,9 @@ func TestMCPAllServersValidatedBeforeNetwork(t *testing.T) {
 }
 
 func TestMCPUpsertsNamedServerWithoutRemovingUnlistedOnes(t *testing.T) {
-	server := `{"name": "configured", "transport": "stdio", "command": "python3", "agents": ["claude"]}`
+	server := `{"name": "configured", "transport": "stdio", "command": "python3", "agents": ["codex"]}`
 	lib := newFakeLibrary(t)
-	lib.respond("GET /api/library", `{"agents": [{"id": "claude"}], "servers": [{"name": "configured"}, {"name": "manual"}]}`)
+	lib.respond("GET /api/library", `{"agents": [{"id": "codex"}], "servers": [{"name": "configured"}, {"name": "manual"}]}`)
 	lib.respond("POST /api/library/servers/save", `{"result": {}}`)
 	t.Setenv("MAGPIE_WEB_KEY", "test")
 	path := writeFile(t, t.TempDir(), "mcp.yaml", `{"servers": [`+server+`]}`)

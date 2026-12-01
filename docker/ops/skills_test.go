@@ -109,14 +109,14 @@ func TestRepositoryAliasesAndRefs(t *testing.T) {
 func TestSkillsUpdateLeavesSameNamedSkillFromAnotherSourceAlone(t *testing.T) {
 	lib := newFakeLibrary(t)
 	lib.respond("GET /api/library",
-		`{"agents": [{"id": "claude"}]}`,
+		`{"agents": [{"id": "codex"}]}`,
 		`{"skills": [{"name": "shared", "kind": "git", "repo": "git.example/another/repo"}]}`)
 	lib.respond("POST /api/library/skills/probe",
 		`{"kind": "git", "candidates": [{"name": "shared", "path": "skills/shared", "have": true}]}`)
 	lib.respond("POST /api/library/all/sync", `{"result": {}}`)
 	t.Setenv("MAGPIE_WEB_KEY", "test")
 	path := writeFile(t, t.TempDir(), "skills.yaml",
-		"sources: [{source: 'https://git.example/team/wanted.git', agents: [claude]}]\n")
+		"sources: [{source: 'https://git.example/team/wanted.git', agents: [codex]}]\n")
 	if err := configureSkills(lib.server.URL, path, true, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -144,11 +144,11 @@ func TestSkillsValidatesAllSourcesBeforeUsingLibrary(t *testing.T) {
 	for _, value := range []string{
 		`null`,
 		`{"sources": "wrong"}`,
-		`{"sources": [{"source": "", "agents": ["claude"]}]}`,
+		`{"sources": [{"source": "", "agents": ["codex"]}]}`,
 		`{"sources": [{"source": "/skills", "agents": []}]}`,
-		`{"sources": [{"source": "/skills", "agents": "claude"}]}`,
+		`{"sources": [{"source": "/skills", "agents": "codex"}]}`,
 		`{"sources": [{"source": "/skills", "agents": [1]}]}`,
-		`{"sources": [{"source": "/skills", "agents": ["claude"], "typo": true}]}`,
+		`{"sources": [{"source": "/skills", "agents": ["codex"], "typo": true}]}`,
 	} {
 		lib := newFakeLibrary(t)
 		path := writeFile(t, t.TempDir(), "skills.yaml", value)
@@ -176,7 +176,7 @@ func TestSkillsEmptySourcesNeedNoKeyOrNetwork(t *testing.T) {
 
 func TestSkillsUnknownAgentRejectedBeforeProbeOrInstall(t *testing.T) {
 	lib := newFakeLibrary(t)
-	lib.respond("GET /api/library", `{"agents": [{"id": "claude"}]}`)
+	lib.respond("GET /api/library", `{"agents": [{"id": "codex"}]}`)
 	t.Setenv("MAGPIE_WEB_KEY", "test")
 	path := writeFile(t, t.TempDir(), "skills.yaml", "sources: [{source: /skills, agents: [cluade]}]\n")
 	err := configureSkills(lib.server.URL, path, false, io.Discard)
@@ -190,13 +190,13 @@ func TestSkillsUnknownAgentRejectedBeforeProbeOrInstall(t *testing.T) {
 
 func TestSkillsCookieAuthProxyBypassAndFailedInstallNotRetried(t *testing.T) {
 	lib := newFakeLibrary(t)
-	lib.respond("GET /api/library", `{"agents": [{"id": "claude"}]}`)
+	lib.respond("GET /api/library", `{"agents": [{"id": "codex"}]}`)
 	lib.respond("POST /api/library/skills/probe", `{"candidates": [{"path": "one", "have": false}]}`)
 	lib.respond("POST /api/library/skills/install", `500|private-repository-credential`)
 	t.Setenv("MAGPIE_WEB_KEY", "key with / symbols")
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
 	t.Setenv("NO_PROXY", "")
-	path := writeFile(t, t.TempDir(), "skills.yaml", "sources: [{source: /skills, agents: [claude]}]")
+	path := writeFile(t, t.TempDir(), "skills.yaml", "sources: [{source: /skills, agents: [codex]}]")
 	err := configureSkills(lib.server.URL, path, false, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
 		t.Fatalf("err = %v, want HTTP 500", err)
