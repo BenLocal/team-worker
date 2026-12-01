@@ -5,7 +5,7 @@ description: 从团队外部远程操作已部署的 team-worker 多 Agent 团�
 
 # 远程操作 team-worker 团队
 
-直接用 `team-worker` CLI 加全局参数 `--remote <名字>`。它从 `~/.team-worker/config.json` 读出这个部署的地址和 Key，以操作员身份（默认 `operator`）发起请求：忽略本机的 Agent 身份变量，不自动启动本机 daemon，默认不走环境里的代理。所有工作都由服务器完成：成员的启动、续接、停止和看终端都发生在服务器上，效果和在服务器上执行同一条命令一样。下文 `tw` 指 `team-worker --remote prod`；用法以 `team-worker <命令> --help` 为准，需要解析时加 `--json`。建团队和启动 Agent 见仓库 [README](../../README.md)。
+直接用 `team-worker` CLI 加全局参数 `--remote <名字>`。它从 `~/.team-worker/config.json` 读出这个部署的地址和 Key，以操作员身份（默认 `operator`）发起请求：忽略本机的 Agent 身份变量，不自动启动本机 daemon，默认不走环境里的代理。所有工作都由服务器完成：成员的启动、续接、停止和查看会话记录都发生在服务器上，效果和在服务器上执行同一条命令一样。下文 `tw` 指 `team-worker --remote prod`；用法以 `team-worker <命令> --help` 为准，需要解析时加 `--json`。建团队和启动 Agent 见仓库 [README](../../README.md)。
 
 ## 准备
 
@@ -34,11 +34,12 @@ description: 从团队外部远程操作已部署的 team-worker 多 Agent 团�
 ### 1. 确认团队和现状
 
 ```bash
-tw team discover                     # 全部团队
-tw board show <team> -m 20           # 成员、任务和最近 20 条消息
+tw team discover                       # 全部团队
+tw board show <team> -m 20             # 成员、任务和最近 20 条消息
 tw task list <team> --status in_progress
-tw agent list <team>                 # Agent 进程是否还活着
-tw inbox log <team> -l 30            # 消息历史，不取走
+tw agent list <team>                   # Agent 进程是否还活着
+tw agent transcript <team> <成员> -n 30 # 成员最近对话历史（从 transcripts.db 读取）
+tw inbox log <team> -l 30              # 消息历史，不取走
 tw cost show <team>
 ```
 
@@ -94,18 +95,19 @@ tw request decide <team> <请示ID> --reply "<答复>"
 只在用户要求重启或续接某个成员时做，会结束它当前的进程。
 
 ```bash
-tw --json session show <team> --agent <成员>       # sessionId 不能为空，否则续接不了
-tw agent resume <team> <成员> --dry-run             # 先看服务器会执行什么
-tw agent resume <team> <成员> --keepalive           # 服务器停掉当前进程，续接同一个会话
+tw --json session show <team> --agent <成员>             # sessionId 不能为空，否则续接不了
+tw agent resume <team> <成员> --dry-run                   # 先看服务器会执行什么
+tw agent resume <team> <成员> --replace --keepalive       # 停掉当前进程（如在运行）并续接同一个会话
 ```
 
 - 由服务器续接，上下文续上，Run ID 换新。
 - 成员退出时手上的 `in_progress` 任务会退回 `pending`，续接后它会重新领取；向用户报告时说明这一点。
-- `sessionId` 为空时续接会失败，只能重新 spawn，上下文会丢。Codex 和 `dsh tui` 成员的会话 ID 由服务器从它们的会话文件里补出来，查一次 `session show` 就会补上。
+- `sessionId` 为空时续接会失败，只能重新 spawn，上下文会丢。Codex `app-server` 成员的线程 ID 会在启动时由服务器自动记录；旧会话的 ID 可通过查一次 `session show` 补出。
 
 ## 注意事项
 
 - `spawn`、`launch`、`harness conduct`、`team cleanup` 会在服务器上启动或删除东西，只在用户明确要求时执行。路径参数（`--cwd` 等）指服务器上的路径；`--task-file`、`--team-prompt-file` 和模板文件由本机读出内容发过去。`harness conduct` 立刻返回，由服务器调度到这一轮结束，`--stop` 停止调度。
 - `inbox receive` / `inbox watch` 不带 `--agent` 时取的是操作员自己的收件箱，可以用；带 `--agent <其他成员>` 会取走那个成员的消息，不要这样用。
+- 修改长期指令用 `team prompt set` / `agent prompt set`，服务器会自动把更新后的指令热同步到正在运行的 `app-server` 会话，不需要重启成员。
 
-`agent screen` 看服务器上成员的终端，`agent stop` 由服务器直接停掉进程。`team cleanup` 会停掉团队的成员并删除任务和消息，只在用户明确要求时执行。`team remove-member` 只在用户要求删除某个成员时用：先 `agent stop` 并把它未完成的任务改派，否则会被拒绝。
+`agent transcript <team> <成员> [-n N] [--thread ID]` 查看持久化的结构化对话历史，`agent screen` 查看成员近期输出流/日志（看板实时会话在 `Sessions` 页）；`agent stop` 由服务器直接停掉进程。`team cleanup` 会停掉团队的成员并删除任务和消息，只在用户明确要求时执行。`team remove-member` 只在用户要求删除某个成员时用：先 `agent stop` 并把它未完成的任务改派，否则会被拒绝。

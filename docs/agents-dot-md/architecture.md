@@ -13,10 +13,11 @@ team-worker (CLI, cobra)
                                                                      internal/server (net/http mux + Hub)
                                                                        └──> internal/store ──> SQLite (WAL, 单连接)
 
-team-worker spawn / launch ──> internal/spawn ──> tmux 窗口 或 后台子进程（agent CLI）
-                                                   └─ agent 退出时执行 `team-worker lifecycle on-exit` 回报服务
-team-workerd --board ──> internal/board (只读 Web 看板，挂在 daemon 的 HTTP 端口，经进程内 client 读数据；实时终端由 internal/board/live 接本机 tmux)
-team-worker board serve ──> internal/board (同一看板的独立进程，用于在另一台机器上查看远程 daemon；纯客户端，没有实时终端，画面经 daemon 的 screen 接口读取)
+team-worker spawn / launch ──> internal/runner ──> internal/appserver ──> 独立 codex app-server (--listen stdio://)
+                                                    ├─ 对话记录持久化到独立 SQLite：internal/transcript (transcripts.db)
+                                                    └─ 进程退出时回报 store.AgentExitedRun（keepalive 时自动 thread/resume）
+team-workerd --board ──> internal/board (只读 Web 看板，挂在 daemon 的 HTTP 端口；实时流由 internal/board/live 订阅 appserver.Manager)
+team-worker board serve ──> internal/board (同一看板的独立进程，用于在另一台机器上查看远程 daemon；画面经 daemon 的 screen 接口读取)
 ```
 
 - 部署形态：单机两进程，外加按需启动的 agent 进程（tmux 窗口或后台子进程）。`cmd/team-workerd` 是常驻服务，`cmd/team-worker` 是 CLI，二进制放在同一目录或都在 `PATH`。
@@ -31,19 +32,20 @@ team-worker board serve ──> internal/board (同一看板的独立进程，�
 | `internal/model` | 共享数据类型与枚举校验，JSON 字段名沿用 ClawTeam | 标准库 | 其他 internal 包 |
 | `internal/config` | 数据目录、socket 路径、`TEAM_WORKER_*` 环境变量与身份 | 标准库 | 其他 internal 包 |
 | `internal/store` | 全部状态与业务规则（依赖解锁、任务锁、收件箱消费），事务内完成 | `model` | `server`、`client`、`cli` |
-| `internal/server` | 把 store 暴露成 JSON API，长轮询，服务生命周期；在本机停止成员、读终端和会话文件、投递消息、调度 harness | `store`、`model`、`config`、`client`、`runner`、`board`、`agent`、`profile`、`proc`、`tmux`、`usage` | `cli` |
-| `internal/runner` | 在 daemon 所在机器上启动成员：spawn、resume、launch、harness 调度、profile test；经进程内的 LocalClient 调用自己的 API | `client`、`spawn`、`proc`、`agent`、`agent/builtin`、`harness`、`profile`、`templates`、`config`、`model`、`store`（仅复用 `*Input` 类型和 ID 生成） | `cli`、`store` 的读写方法 |
-| `internal/client` | socket / 远程 HTTP 客户端；仅 socket 模式自动拉起服务 | `model`、`config`、`store`（仅复用 `*Input` / `TaskFilter` 类型） | `server`、`cli` |
-| `internal/tmux` | 封装 tmux 命令：建窗口、发按键、粘贴、截屏 | 标准库 | 其他 internal 包 |
-| `internal/proc` | 探测与停止 agent 进程（tmux / subprocess 两种后端） | `model`、`tmux` | `store`、`server` |
-| `internal/agent` | Agent CLI 适配器的通用行为：启动参数、提示词投递、hook 配置、用户 TOML 适配器；不写死任何具体 CLI | 标准库 + `BurntSushi/toml` | 其他 internal 包 |
-| `internal/agent/builtin` | 内置适配器，每个 CLI 一个文件（claude、codex、pi 等），pi 扩展脚本也在这里；`Registry()` / `Load()` 是取适配器的入口 | `agent` | 其他 internal 包 |
-| `internal/spawn` | 准备环境、按 CLI 适配器启动 agent，处理启动界面与 prompt 粘贴 | `tmux`、`agent`、`agent/builtin`、`skills`（内置提示词资源） | `store`、`server`、`client` |
-| `internal/templates` | 读取 `~/.team-worker/templates` 下的 TOML 团队模板 | 标准库 + `BurntSushi/toml` | 其他 internal 包 |
-| `internal/board` | 只读 Web 看板（页面 `embed` 进二进制），成员画面经 daemon 的 screen 接口读取 | `client`、`model`、`config` | `store`、`server`、`proc`、`tmux` |
+| `internal/server` | 把 store 暴露成 JSON API，长轮询，服务生命周期；在本机管理 app-server 实例、停止成员、读实时流与对话库、热同步提示词、投递消息、调度 harness | `store`、`model`、`config`、`client`、`runner`、`board`、`agent`、`profile`、`proc`、`appserver`、`transcript`、`usage` | `cli` |
+| `internal/runner` | 在 daemon 所在机器上启动成员：spawn、resume、launch、harness 调度、profile test、渲染成员 session 提示词；经进程内的 LocalClient 调用自己的 API | `client`、`spawn`、`proc`、`appserver`、`transcript`、`agent`、`agent/builtin`、`harness`、`profile`、`templates`、`config`、`model`、`store`（仅复用 `*Input` 类型和 ID 生成） | `cli`、`store` 的读写方法 |
+| `internal/client` | socket / 远程 HTTP 客户端；仅 socket 模式自动拉起服务 | `model`、`config`、`transcript`、`store`（仅复用 `*Input` / `TaskFilter` 类型） | `server`、`cli` |
+| `internal/appserver` | 管理每个成员独立的 `codex app-server --listen stdio://` 进程：JSON-RPC 握手、`thread/start` / `thread/resume`、`turn/start` / `turn/steer` / `turn/interrupt`、热同步 `developerInstructions`、实时输出流广播 | `sysproc`、`transcript`、标准库 | `store`、`server`、`cli`、`client` |
+| `internal/transcript` | 独立的 SQLite 对话记录库（`transcripts.db`）：持久化每个 session 的 `sessions` 元数据与 `messages` 对话条目 | 标准库 + `modernc.org/sqlite` | 其他 internal 包 |
+| `internal/proc` | 探测与停止 agent 进程及读取日志文件尾部 | `model`、`sysproc` | `store`、`server` |
+| `internal/agent` | Agent CLI 适配器的通用行为与会话工具 | 标准库 + `BurntSushi/toml` | 其他 internal 包 |
+| `internal/agent/builtin` | 内置适配器；`Registry()` / `Load()` 是取适配器的入口 | `agent` | 其他 internal 包 |
+| `internal/spawn` | 准备环境、校验命令参数与渲染协作提示词 | `appserver`、`agent`、`agent/builtin`、`model`、`sysproc`、`skills` | `store`、`server`、`client` |
+| `internal/templates` | 读取 `~/.team-worker/templates` 下的 TOML 团队模板（默认 `codex` + `app-server`） | 标准库 + `BurntSushi/toml` | 其他 internal 包 |
+| `internal/board` | 只读 Web 看板（页面 `embed` 进二进制），成员画面经 daemon 的 screen 接口读取 | `client`、`model`、`config` | `store`、`server`、`proc` |
 | `internal/workspace` | Agent 的 git worktree：创建、checkpoint、全部或全不的合并、清理，以及 context 用到的 diff、改动行和提交记录；只由 daemon（runner、server）使用 | 标准库与 git 命令 | `cli`、`client` |
-| `internal/board/live` | 看板的实时终端：WebSocket 接本机 tmux 窗口，只由 daemon 的看板使用 | `client` | `cli` |
-| `internal/cli` | cobra 命令、人类可读输出与 `--json`；纯客户端，`supervise.go`、`hook.go` 是成员窗口里运行的部分 | `client`、`model`、`config`、`board`、`profile`、`templates`、`agent`、`agent/builtin`、`store`（仅复用 `*Input` 类型）；`spawn`、`proc`、`tmux` 只许 `supervise.go`、`hook.go` 用（`imports_test.go` 检查） | `store` 的读写方法、`server`、`runner`（测试除外） |
+| `internal/board/live` | 看板的实时输出流：WebSocket 订阅 `appserver.Manager` 并支持发消息与中断 turn，只由 daemon 的看板使用 | `client`、`appserver`、`model` | `cli` |
+| `internal/cli` | cobra 命令、人类可读输出与 `--json`；纯客户端，`supervise.go`、`hook.go` 是兼容保留部分 | `client`、`model`、`config`、`board`、`profile`、`templates`、`agent`、`agent/builtin`、`store`（仅复用 `*Input` 类型）；`imports_test.go` 检查禁止引入 daemon 专属包 | `store` 的读写方法、`server`、`runner`、`appserver`（测试除外） |
 
 - 依赖方向硬规则：`cli → client → (HTTP/socket) → server → store → model`，单向。team-workerd 是服务端，所有实际工作都由它做：启动、续接、停止成员，看终端，读原生会话文件，调度 harness，都在 `server` / `runner` 里用 `spawn` / `proc` / `tmux` 完成；team-worker 只是客户端，CLI 里不碰进程和本机文件（客户端读出 `--task-file` 这类文件内容再发过去除外），本地和远程只差传输方式。业务规则只写在 `store`，`server` 只做参数解析和错误码映射，`cli` 只做展示。
 - `cli_test.go` 例外：用 `httptest` + `server.New(store)` 搭真实服务端做端到端测试。

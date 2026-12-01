@@ -1,6 +1,6 @@
 # team-worker Docker 镜像
 
-team-worker、tmux、Git、Node.js、Claude Code、Codex、pi、DeepSeek Harness（dsh 与 dsh-tui）、Magpie、OpenBao、Nginx 和 Docker 工具打包在同一个容器里，宿主机只需要 Docker 和 Bash。Leader 在容器内 tmux 会话 `team-worker-<团队>` 的 `leader` 窗口运行；Leader 用 `team-worker spawn tmux` 创建的 Worker 作为同一会话的其他窗口，也在本容器内运行。
+team-worker、Git、Node.js、Codex、Magpie、OpenBao、Nginx 和 Docker 工具打包在同一个容器里，宿主机只需要 Docker 和 Bash。所有 Agent（包括 Leader 和 Worker）均由 `team-workerd` 通过独立的 `codex app-server` 进程运行，不再使用 tmux。
 
 本目录参照 ClawTeam-Docker 改写：ClawTeam 换成本仓库的 team-worker（在宿主机编译后打进镜像），Magpie、OpenBao、Nginx、DinD/systemd 等组件和配置方式保持不变。容器内的启动配置由一个 Go 程序 `team-worker-ops` 完成（源码在 [`ops/`](ops/)），取代原来的 Python 脚本。
 
@@ -14,9 +14,8 @@ TEAM_WORKER_ENV_FILE=/绝对路径/team-worker.env \
 先编辑 `docker/magpie-config/providers.yaml`，或用 `TEAM_WORKER_PROVIDERS_FILE=/path/to/providers.yaml` 指定文件。默认配置通过环境变量 `LLM_API_BASE` 读取 OpenAI 兼容网关地址，所以 env-file 至少要有 `LLM_API_BASE=http://your-gateway:8000/v1`。每次启动都会导入该文件并配置 Claude；凭据通过环境变量或挂载文件提供，不写进镜像。文件格式错误会让启动失败；而 Magpie 暂时用不了的模型（比如所在 provider 在 Magpie 面板里被停用，或欠费）只在日志里留一条 `warning`，Claude、Codex 和 dsh 继续用 Magpie 当前给它们的模型，容器照常启动，不会反复重启。没有选择 Magpie 模型时，仍可使用 Claude 自身的登录配置。
 
 ```bash
-./docker/team-worker.sh attach   # 回到 Leader；Ctrl-b w 选择其他窗口，Ctrl-b d 脱离
-./docker/team-worker.sh shell    # 进入容器，可使用 team-worker / claude / git
-./docker/team-worker.sh web      # 显示看板与 Magpie 的完整访问链接
+./docker/team-worker.sh shell    # 进入容器，可使用 team-worker / codex / git
+./docker/team-worker.sh web      # 显示看板与 Magpie 的完整访问链接（含实时输出流）
 ./docker/team-worker.sh magpie   # Magpie 终端界面
 ./docker/team-worker.sh stop     # 停止所有 Agent 并删除容器，保留项目和 home 卷
 ```
@@ -111,11 +110,8 @@ team-workerd 由第一条 CLI 命令自动拉起，日志写到 home 卷里的 `
 | `TEAM_WORKER_DIND` | 设为 `1` 启用 Docker in Docker（systemd 模式） |
 | `TEAM_WORKER_MASKING` | 默认在 home 卷首次启动时打开 Magpie 的 Privacy masking（发给模型供应商的密钥、密码、token 换成占位符）；之后在 Magpie 里关掉会保持关闭。设为 `0` 跳过 |
 | `TEAM_WORKER_DESKTOP` | 默认 `1`，启动虚拟桌面供 agent-desktop 操作（见下文《虚拟桌面》）；设为 `0` 不启动 |
-| `TEAM_WORKER_OPENBAO` | 默认 `1`，安装并启动 OpenBao；设为 `0` 关闭启动 |
-| `TEAM_WORKER_OPENBAO_AUTO_UNSEAL` | 默认 `1`，自动初始化、解封并导入配置；设为 `0` 改为手动初始化、解封 |
 | `TEAM_WORKER_MAGPIE_SESSION_LOGIN` | 默认不启用；设为 `1` 后登录看板即可进入 `/magpie/`，不用再输 Magpie Web Key，没有看板会话时跳到看板登录页 |
-| `TEAM_WORKER_OPENBAO_SESSION_LOGIN` | 默认不启用；设为 `1` 后从看板点 OpenBao（`/openbao`）自动登录 OpenBao 界面，令牌权限同 root、12 小时过期，需要自动初始化保存的 root 令牌 |
-| `TEAM_WORKER_*_FILE` | `PROVIDERS`、`SKILLS`、`PROMPT`、`MCP`、`PLUGIN`、`OPENBAO` 配置文件的容器内路径 |
+| `TEAM_WORKER_*_FILE` | `PROVIDERS`、`ENV_CONFIG`（`env.yaml`）、`SKILLS`、`PROMPT`、`MCP`、`PLUGIN` 配置文件的容器内路径 |
 | `MIRROR_HTTP_PROXY`、`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` | 代理；`NO_PROXY` 建议包含 `localhost,127.0.0.1,::1` |
 
 `TEAM_WORKER_DATA_DIR` 固定为 home 卷里的 `/home/node/.team-worker`，团队、任务和消息的 SQLite 库在这里，容器重建后保留。
@@ -189,14 +185,15 @@ volumes:
 - **providers.yaml**：按 ID 创建或更新 provider 和路由组，`claude.model` 选默认模型；`key` / `key_env`、`url` / `url_env` 各选一个，需要凭据的供应商设 `key_required: true`，Key 为空时 Leader 等待配置。`stays: "off"` 要加引号。字段、路由方式和常见做法见 [providers.yaml 使用说明](../docs/providers.md)。
 - **skills.yaml**：启动时通过 Magpie Library 安装来源中的新技能并同步；已有同名技能保留。DinD 模式下 `team-worker-skills-update.timer` 每小时更新 Git 来源的技能；非 systemd 模式可手动运行 `docker exec --user node team-worker team-worker-ops skills --update`。
 - **prompt.yaml**：导入 Magpie Instructions，只更新文件中写明的字段。
-- **mcp.yaml**：按名称创建或更新 MCP 服务，`install` 可声明安装和检查命令（参数列表，不经 Shell）。
+- **env.yaml**：通过 Magpie Library 写入环境变量（对 Codex 自动写入 `~/.codex/config.toml` 的 `[shell_environment_policy.set]`），并可选地将 `files` 中声明的凭据文件以 `0600` 权限原子落盘（如 `git-credentials`、`~/.m2/settings.xml`），可替代 OpenBao。
+- **mcp.yaml**：按名称创建或更新 MCP 服务，`install` 可声明安装和检查命令（参数列表，不经 Shell）。默认已启用内置的 `magpie-memory`（`http://127.0.0.1:3425/mcp/magpie/memory`）给 Codex。
 - **plugin.yaml**：预装 Magpie 插件；单个插件安装失败只记警告，下次启动重试。
 
 任一配置格式错误、技能或 MCP 导入失败时，启动中止，Leader 不运行，用 `docker logs` 查看原因。Agent 的协作规则在 spawn 时随第一条提示词给出（Leader 和 Worker 各一套），镜像不再附带 team-worker skill；旧镜像留在 home 卷里的 skill 链接会在启动时清理。
 
-## OpenBao 密钥服务
+## OpenBao 密钥服务（可选）
 
-镜像默认安装并启动 OpenBao 服务端（`TEAM_WORKER_OPENBAO=1`，只监听容器内 `127.0.0.1:8200`，数据在 home 卷 `~/.openbao/data`）；设为 `0` 可关闭启动。界面见 [OpenBao 界面使用指南](docs/openbao.md)。`magpie-config/openbao.yaml` 声明要导入的 KV 密钥和要用 OpenBao Agent 渲染的 0600 文件；当前默认配置为空，按需填写。自备导入令牌可放在 `/etc/team-worker/openbao.token`（`TEAM_WORKER_OPENBAO_TOKEN_FILE` 可改）。授予 Agent 的只读 AppRole 名为 `team-worker-agent`。每次启动先用保存的 secret ID 试登录：失效（比如是以前的部署签发的）就重新签发，新的也登录不了就重建这个 AppRole 再签发。
+镜像默认关闭 OpenBao（`TEAM_WORKER_OPENBAO=0`），推荐直接通过 `env.yaml` 由 Magpie Library 管理环境变量和静态凭据文件。如需启用 OpenBao 服务端（只监听容器内 `127.0.0.1:8200`，数据在 home 卷 `~/.openbao/data`），设 `TEAM_WORKER_OPENBAO=1` 即可。界面见 [OpenBao 界面使用指南](docs/openbao.md)。`magpie-config/openbao.yaml` 声明要导入的 KV 密钥和要用 OpenBao Agent 渲染的 0600 文件；当前默认配置为空，按需填写。自备导入令牌可放在 `/etc/team-worker/openbao.token`（`TEAM_WORKER_OPENBAO_TOKEN_FILE` 可改）。授予 Agent 的只读 AppRole 名为 `team-worker-agent`。每次启动先用保存的 secret ID 试登录：失效（比如是以前的部署签发的）就重新签发，新的也登录不了就重建这个 AppRole 再签发。
 
 默认 `TEAM_WORKER_OPENBAO_AUTO_UNSEAL=1`：首次启动自动初始化，重启自动解封，再导入 YAML 并渲染文件。解封密钥与 root 令牌写入 home 卷的 `~/.openbao/init.json`，权限为 0600；未提供导入令牌时使用该 root 令牌完成导入。取得卷即可解开全部密钥，需要限制卷和宿主机的访问。设为 `0` 后，由管理员手动初始化、解封并提供导入令牌。
 
@@ -210,6 +207,7 @@ raft 会记住创建数据时的节点名（`openbao.hcl` 里是 `team-worker`�
 | --- | --- |
 | `proxy` | 把代理写入 `~/.docker/config.json`，保留 registry 登录 |
 | `magpie FILE` | 导入 providers.yaml，标准输出打印选定的模型 |
+| `env FILE` | 导入 `env.yaml` 到 Magpie Library 环境变量，并写出可选的 0600 凭据文件 |
 | `plugins FILE` / `skills [--update] [FILE]` / `mcp FILE` / `prompt FILE` | 导入插件、技能、MCP、Instructions |
 | `openbao FILE` | 导入密钥并启动 OpenBao Agent |
 | `systemd prepare\|agent\|magpie` | DinD 模式下把运行配置交给 systemd，并启动对应服务 |
@@ -228,13 +226,9 @@ cd docker/ops && go test ./...
 
 | 组件 | 版本 | 来源 | 用途 |
 |---|---|---|---|
-| Node.js（Debian 12 bookworm） | 26 | 基础镜像 `node:26-bookworm-slim` | 运行 Claude Code、Codex、pi、dsh |
-| Claude Code | 2.1.318（`CLAUDE_VERSION`） | npm `@anthropic-ai/claude-code` | Leader 和默认的 Worker |
-| Codex | 0.170.0（`CODEX_VERSION`） | npm `@openai/codex` | Worker |
-| pi | 1.5.0（`PI_VERSION`） | npm `@earendil-works/pi-coding-agent` | Worker |
-| DeepSeek Harness（dsh）、dsh-tui | 0.2.1-rc.5、0.18.0（`DSH_VERSION`、`DSH_TUI_VERSION`） | npm `@deepseek-ai/dsh`、`@deepseek-harness-tui/dsh-tui` | Worker（`dsh tui`） |
-| pnpm | 12.16.1（`PNPM_VERSION`） | npm | 安装 dsh 插件 |
-| Magpie | 0.1.4506（`MAGPIE_VERSION`） | 镜像 `ghcr.io/yetone/magpie` | 模型网关和管理界面，统一给各个 Agent 配模型 |
+| Node.js（Debian 12 bookworm） | 26 | 基础镜像 `node:26-bookworm-slim` | 运行 Codex |
+| Codex | 0.172.0（`CODEX_VERSION`） | npm `@openai/codex` | Leader 和所有 Worker（`codex app-server`） |
+| Magpie | 0.1.5235（`MAGPIE_VERSION`） | 镜像 `ghcr.io/yetone/magpie` | 模型网关和管理界面，统一给各个 Agent 配模型 |
 | Bun | 1.4.4（`BUN_VERSION`） | GitHub release，校验 SHA256 | Magpie 插件运行时 |
 | agent-desktop | 1.2.0（`AGENT_DESKTOP_VERSION`） | npm `agent-desktop` | 成员操作虚拟桌面里的图形程序（见《虚拟桌面》） |
 | Xvfb、AT-SPI、Openbox | Debian 12 软件包 | apt `xvfb`、`at-spi2-core`、`openbox`、`libreoffice-gtk3` | 虚拟桌面 |
@@ -246,15 +240,15 @@ cd docker/ops && go test ./...
 | Noto CJK、DejaVu 字体 | Debian 12 | apt `fonts-noto-cjk`、`fonts-dejavu-core` | 文档和截图里的中文显示 |
 | Nginx | Debian 12 | apt | 一个端口转发看板、Magpie、OpenBao |
 | systemd、dbus | Debian 12 | apt | 容器内的进程管理（DinD 模式） |
-| 命令行工具 | Debian 12 | apt | bash、git、tmux、curl、python3（含 venv）、ripgrep、jq、fd、make、tree、file、less、zip/unzip、wget、rsync、sqlite3、lsof、ssh 客户端、iptables、iproute2 |
+| 命令行工具 | Debian 12 | apt | bash、git、curl、python3（含 venv）、ripgrep、jq、fd、make、tree、file、less、zip/unzip、wget、rsync、sqlite3、lsof、ssh 客户端、iptables、iproute2 |
 
 team-worker 自己的 `team-worker`、`team-workerd`、`team-worker-ops` 在宿主机编译后拷进镜像，不属于第三方组件。
 
 ## 构建参数
 
 ```bash
-GOPROXY=https://goproxy.cn,direct CLAUDE_VERSION=<npm版本> CODEX_VERSION=<npm版本> PI_VERSION=<npm版本> \
-  BUN_VERSION=<版本> DSH_VERSION=<npm版本> DSH_TUI_VERSION=<npm版本> AGENT_DESKTOP_VERSION=<npm版本> \
+GOPROXY=https://goproxy.cn,direct CODEX_VERSION=<npm版本> \
+  BUN_VERSION=<版本> AGENT_DESKTOP_VERSION=<npm版本> \
   PLAYWRIGHT_VERSION=<pip版本> OPENBAO_VERSION=<版本> MAGPIE_VERSION=<镜像tag> \
   ./docker/team-worker.sh build
 ```

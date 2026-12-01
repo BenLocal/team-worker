@@ -18,14 +18,14 @@
 | 语言 / 运行时 | Go | 1.26 | |
 | CLI 框架 | `github.com/spf13/cobra` | v1.10.2 | |
 | 模板解析 | `github.com/BurntSushi/toml` | v1.6.0 | 仅 `internal/templates` |
-| agent 运行环境 | `tmux`（运行时外部命令） | — | 经 `internal/tmux` 调用；没有 tmux 时用 subprocess 后端 |
+| agent 运行环境 | `codex app-server --listen stdio://`（每成员独立进程） | — | 经 `internal/appserver` 管理，已移除 `tmux` |
 | HTTP | 标准库 `net/http`（Go 1.22+ 方法 / 路径模式路由） | — | 不引入第三方路由 |
 | 数据库驱动 | `modernc.org/sqlite`（纯 Go，免 cgo） | v1.60.1 | 通过 `database/sql` 使用 |
-| 数据库 | SQLite，WAL 模式 | — | |
+| 数据库 | SQLite，WAL 模式（主库 `team-worker.db` + 独立对话库 `transcripts.db`） | — | 对话记录由 `internal/transcript` 单独落库 |
 | 数据库迁移 | `github.com/pressly/goose/v3` | v3.29.0 | SQL 文件用 `go:embed` 内置，启动时执行 |
 | 日志 | 标准库 `log/slog` | — | 仅服务端 |
 | zstd 解压 | `github.com/klauspost/compress/zstd` | v1.20.3 | 仅 `internal/agent` 读 dsh 会话日志 |
-| Web 看板 | Vite + 原生 JS，终端用 `ghostty-web`；服务端 `net/http` + `embed` + `coder/websocket` + `creack/pty` | — | 源码在 `internal/board/web`，构建产物嵌入二进制、不入库 |
+| Web 看板 | Vite + 原生 JS，实时输出流走 `coder/websocket` 订阅 `appserver.Manager`；服务端 `net/http` + `embed` | — | 源码在 `internal/board/web`，构建产物嵌入二进制、不入库 |
 | 构建工具 | `make` + `go` | — | |
 
 > 只列**实际在用**的；同类能力已有选型时不再引入第二套（见 `code-checklist.md`）。

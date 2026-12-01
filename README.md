@@ -20,12 +20,12 @@ make install   # 安装到 GOBIN，未设置时为 GOPATH/bin
 
 `./docker/team-worker.sh build` 构建一个开箱即用的镜像，基于 `node:26-bookworm-slim`（Debian 12），team-worker 的三个二进制在宿主机编译后拷进去。镜像里还装了：
 
-- Agent CLI：Claude Code、Codex、pi、DeepSeek Harness（dsh）与 dsh-tui
+- Agent CLI：Codex（`codex app-server`）
 - 模型与密钥：Magpie（模型网关和管理界面，插件运行时 Bun）、OpenBao（密钥服务）
 - 容器与进程：Docker（DinD）、systemd、dbus、Nginx（一个端口转发看板、Magpie、OpenBao）
 - 浏览器与桌面：Playwright + Chromium；Xvfb、AT-SPI、Openbox 组成的虚拟桌面，加上 agent-desktop
 - 文档与媒体：LibreOffice（Writer、Calc、Impress）、ffmpeg、Noto CJK 与 DejaVu 字体
-- 命令行工具：git、tmux、python3、pnpm、ripgrep、fd、jq、make、sqlite3、curl、rsync、ssh 等
+- 命令行工具：git、python3、ripgrep、fd、jq、make、sqlite3、curl、rsync、ssh 等
 
 各组件的版本、来源和可替换的构建参数见 [docker/README.md](docker/README.md#镜像里的第三方组件)，版本以 `docker/Dockerfile` 为准。
 
@@ -78,23 +78,22 @@ team-worker config set user ann
 ## 启动 Agent
 
 ```bash
-# 默认用 tmux 后端和 claude；-- 后面换成任意 Agent CLI
-team-worker spawn tmux --team my-team -n alice --agent-type developer --task "实现 OAuth2"
-team-worker spawn tmux --team my-team -n bob --task "编写测试" -- codex --model gpt-5
-team-worker spawn subprocess --team my-team -n carol --task "整理文档"   # 后台运行，输出写日志
-team-worker spawn tmux --team my-team -n dave --task-file task.md        # 较长的任务说明从文件读取
+# 默认全部使用 codex app-server 后端运行（不再使用 tmux）
+team-worker spawn --team my-team -n alice --agent-type developer --task "实现 OAuth2"
+team-worker spawn --team my-team -n bob --task "编写测试" -- codex --model gpt-5
+team-worker spawn --team my-team -n dave --task-file task.md        # 较长的任务说明从文件读取
 
 team-worker agent list my-team            # 进程是否存活
-team-worker agent screen my-team alice    # 查看终端当前内容
+team-worker agent screen my-team alice    # 查看实时输出流/日志尾部
+team-worker agent transcript my-team alice --limit 50   # 从独立对话数据库 transcripts.db 查看完整对话记录
 team-worker agent stop my-team alice      # 停止，手上的任务退回 pending
 team-worker lifecycle check-zombies my-team --max-hours 2   # 这一轮已运行超过 2 小时的 Agent，有则退出码为 1
-team-worker run claude "修复登录 bug"     # spawn 的简写：启动一个 Agent，团队（默认 default）不存在时以它为 leader 创建
-tmux attach -t team-worker-my-team        # 直接进入各 Agent 的窗口
+team-worker run codex "修复登录 bug"      # spawn 的简写：启动一个 Agent，团队（默认 default）不存在时以它为 leader 创建
 ```
 
-`spawn` 登记成员（团队不存在时先建团队并设为 leader），创建工作目录 `<数据目录>/workspaces/<team>/<agent>`（`--cwd` 可换；知道仓库时默认是该仓库的 git worktree，分支 `clawteam/<team>/<agent>`），注入 `TEAM_WORKER_*` 身份变量，再把身份、团队说明、任务和协作规则作为第一条提示词发给 Agent。`--dry-run` 只打印选中的适配器、最终命令和每个环境变量的来源，不启动。Agent 退出或 tmux 窗口被关掉后，它手上 `in_progress` 的任务退回 `pending` 并通知 leader。
+`spawn` 登记成员（团队不存在时先建团队并设为 leader），创建工作目录 `<数据目录>/workspaces/<team>/<agent>`（`--cwd` 可换；知道仓库时默认是该仓库的 git worktree，分支 `clawteam/<team>/<agent>`），注入独立的 `TEAM_WORKER_*` 身份变量，为该成员启动独立的 `codex app-server --listen stdio://` 进程，并把协作协议、团队提示词、成员提示词与个人规则作为 session 级 `developerInstructions` 注入（团队提示词、成员提示词或个人规则修改后会自动热同步到运行中的 session）。对话记录单独持久化在 `<数据目录>/transcripts.db`。`--dry-run` 只打印最终命令和每个环境变量的来源，不启动。Agent 退出后，它手上 `in_progress` 的任务退回 `pending` 并通知 leader。
 
-`team spawn-team` 默认通过 tmux 启动 Leader，沿用 `spawn` 的运行配置选择规则。可用 `--backend subprocess` 启动后台进程，或用 `--no-start` 只登记 Leader。若启动失败，团队会保留，可以用 `team-worker spawn --team <团队> -n <Leader>` 重试。
+`team spawn-team` 默认通过 `codex app-server` 启动 Leader，沿用 `spawn` 的运行配置选择规则。可用 `--no-start` 只登记 Leader。若启动失败，团队会保留，可以用 `team-worker spawn --team <团队> -n <Leader>` 重试。
 
 - 每种 CLI 怎样启动由适配器决定，内置 claude、codex、gemini、kimi、qwen、opencode、dsh、pi；自定义适配器、环境变量合成顺序、hook、消息粘贴和卡住提醒见 [docs/agents.md](docs/agents.md)。
 - 运行配置（profile）和端点预设（preset）见 [docs/profiles.md](docs/profiles.md)。

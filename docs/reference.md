@@ -30,7 +30,8 @@
 ## 数据目录
 
 ```
-team-worker.db        SQLite 数据库（WAL 模式）
+team-worker.db        SQLite 主状态数据库（WAL 模式）
+transcripts.db        SQLite 独立对话记录数据库（WAL 模式，保存各 app-server session 与消息历史）
 team-workerd.sock     API socket，权限 0600
 team-workerd.lock     防止重复启动
 team-workerd.log      自动拉起时的服务日志（按大小轮转，旧文件为 .1 到 .5）
@@ -233,7 +234,8 @@ team-workerd 记录这些事件：
 | `POST /v1/teams/{team}/agents/{name}/spawn` | 在 daemon 所在机器上启动成员（`agent spawn` 的全部参数，见 `model.SpawnRequest`），返回启动结果；`dryRun` 只检查不启动 |
 | `POST /v1/teams/{team}/agents/{name}/resume` | 续接成员保存的原生会话（`model.ResumeRequest`：可覆盖 keepalive、重启次数、任务说明、`--env`、profile），`replace` 先停掉当前进程 |
 | `POST /v1/teams/{team}/agents/{name}/terminate` | 停掉成员：补存会话 ID、登记停止意图（keepalive 不再重启）、结束进程、释放任务 |
-| `GET /v1/teams/{team}/agents/{name}/screen?lines=N` | 成员终端（或 subprocess 日志）当前的内容 |
+| `GET /v1/teams/{team}/agents/{name}/screen?lines=N` | 成员实时输出流（或日志）当前尾部内容 |
+| `GET /v1/teams/{team}/agents/{name}/transcript?thread_id=&limit=N` | 从独立对话库 `transcripts.db` 读取成员的 session 与对话记录 |
 | `POST /v1/teams/{team}/costs/sync?agent=...` | 从 daemon 那台机器上的原生会话文件记录 token 用量 |
 | `POST /v1/agents/restore` | 续接所有团队里没有停止意图、记录为运行中或中断退出（退出码 -1，手动关掉的 tmux 窗口也算）、进程已不在、保存了会话的成员（daemon 启动时自动执行一次），返回每个成员的结果 `model.RestoredAgent` |
 | `POST /v1/launch` | 按模板建团队并启动全部成员（`model.LaunchRequest`；`templateText` 是客户端读出的模板文件内容） |
