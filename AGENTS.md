@@ -69,7 +69,7 @@
 ## 🧠 记忆索引（docs/memory/，脚本生成）
 <!-- MEMORY:START -->
 - [Agent 会话恢复的参考实现问题](docs/memory/agent-lifecycle.md) — 对照 ClawTeam 时需要注意的会话标识、退出清理和重启判定。
-- [部署主机](docs/memory/deploy-server.md) — 在部署主机上更新 team-worker 二进制的做法、重建容器时踩过的坑，以及 OpenBao 迁移和清理记录。
+- [部署主机](docs/memory/deploy-server.md) — 在部署主机上更新 team-worker 二进制的做法、重建容器时踩过的坑，以及 OpenBao 的迁移、停用和清理记录。
 - [飞书助手回复排查](docs/memory/feishu-assistant.md) — 从 Codex 会话日志定位飞书答复正文丢失。
 - [看板终端显示问题](docs/memory/known-pitfalls.md) — Ghostty 终端的浏览器光标、自动高度与网格滚动的排查结论。
 - [Magpie 网关兼容问题](docs/memory/magpie-gateway.md) — Claude Code 经 Magpie 转发到各家 Anthropic 兼容接口时踩过的格式坑，以及排查方法。
