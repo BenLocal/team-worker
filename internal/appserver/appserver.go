@@ -946,6 +946,24 @@ func (i *Instance) handleNotification(msg rpcMessage) {
 				Timestamp: time.Now().UTC().Format(time.RFC3339),
 			})
 		}
+	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta", "item/plan/delta":
+		var p struct {
+			TurnID string `json:"turnId"`
+			ItemID string `json:"itemId"`
+			Delta  string `json:"delta"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil && p.Delta != "" {
+			kind := "reasoning"
+			if msg.Method == "item/plan/delta" {
+				kind = "plan"
+			}
+			i.appendItemDelta(p.ItemID, p.Delta)
+			i.broadcast(Event{
+				Type: "item_delta", Role: "assistant", Kind: kind,
+				TurnID: p.TurnID, ItemID: p.ItemID, Data: p.Delta,
+				Timestamp: time.Now().UTC().Format(time.RFC3339),
+			})
+		}
 	case "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
 		var p struct {
 			TurnID string `json:"turnId"`
@@ -1012,25 +1030,69 @@ func (i *Instance) handleNotification(msg rpcMessage) {
 					TurnID: p.TurnID, ItemID: p.Item.ID,
 					Timestamp: time.Now().UTC().Format(time.RFC3339),
 				})
+			case "reasoning", "plan":
+				i.broadcast(Event{
+					Type: "item_start", Role: "assistant", Kind: p.Item.Type,
+					TurnID: p.TurnID, ItemID: p.Item.ID,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+			case "webSearch":
+				i.broadcast(Event{
+					Type: "item_start", Role: "tool", Kind: "webSearch",
+					TurnID: p.TurnID, ItemID: p.Item.ID,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+			case "dynamicToolCall", "collabAgentToolCall", "functionCallOutput", "imageView", "imageGeneration", "subAgentActivity":
+				meta := map[string]any{}
+				if p.Item.Tool != "" {
+					meta["tool"] = p.Item.Tool
+				}
+				if p.Item.Server != "" {
+					meta["server"] = p.Item.Server
+				}
+				i.setItemMeta(p.Item.ID, meta)
+				i.broadcast(Event{
+					Type: "item_start", Role: "tool", Kind: p.Item.Type,
+					TurnID: p.TurnID, ItemID: p.Item.ID, Metadata: meta,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
 			}
 		}
 	case "item/completed":
+		var rawItem struct {
+			ThreadID string          `json:"threadId"`
+			TurnID   string          `json:"turnId"`
+			Item     json.RawMessage `json:"item"`
+		}
 		var p struct {
 			ThreadID string `json:"threadId"`
 			TurnID   string `json:"turnId"`
 			Item     struct {
-				ID               string `json:"id"`
-				Type             string `json:"type"`
-				Text             string `json:"text"`
-				Command          string `json:"command"`
-				AggregatedOutput string `json:"aggregatedOutput"`
-				ExitCode         *int   `json:"exitCode"`
+				ID               string          `json:"id"`
+				Type             string          `json:"type"`
+				Text             string          `json:"text"`
+				Summary          []string        `json:"summary"`
+				Content          []string        `json:"content"`
+				Command          string          `json:"command"`
+				Query            string          `json:"query"`
+				Path             string          `json:"path"`
+				SavedPath        string          `json:"savedPath"`
+				Review           string          `json:"review"`
+				Name             string          `json:"name"`
+				Server           string          `json:"server"`
+				Tool             string          `json:"tool"`
+				Output           json.RawMessage `json:"output"`
+				Result           json.RawMessage `json:"result"`
+				Error            json.RawMessage `json:"error"`
+				AggregatedOutput string          `json:"aggregatedOutput"`
+				ExitCode         *int            `json:"exitCode"`
 				Changes          []struct {
 					Path string `json:"path"`
 					Diff string `json:"diff"`
 				} `json:"changes"`
 			} `json:"item"`
 		}
+		_ = json.Unmarshal(msg.Params, &rawItem)
 		if json.Unmarshal(msg.Params, &p) == nil {
 			buffered, meta := i.takeItemBuffer(p.Item.ID)
 			switch p.Item.Type {
@@ -1104,15 +1166,155 @@ func (i *Instance) handleNotification(msg rpcMessage) {
 					Role: "tool", Kind: "fileChange", Content: content,
 					Metadata: marshalMeta(fcMeta),
 				})
-			case "mcpToolCall":
+			case "reasoning":
+				var parts []string
+				for _, s := range p.Item.Summary {
+					if t := strings.TrimSpace(s); t != "" {
+						parts = append(parts, t)
+					}
+				}
+				if len(parts) == 0 {
+					for _, s := range p.Item.Content {
+						if t := strings.TrimSpace(s); t != "" {
+							parts = append(parts, t)
+						}
+					}
+				}
+				content := strings.Join(parts, "\n\n")
+				if content == "" {
+					content = strings.TrimSpace(buffered)
+				}
+				if content != "" {
+					i.broadcast(Event{
+						Type: "item_done", Role: "assistant", Kind: "reasoning",
+						TurnID: p.TurnID, ItemID: p.Item.ID, Data: content,
+						Timestamp: time.Now().UTC().Format(time.RFC3339),
+					})
+					i.recordMessage(transcript.Message{
+						ThreadID: p.ThreadID, TurnID: p.TurnID, ItemID: p.Item.ID,
+						Role: "assistant", Kind: "reasoning", Content: content,
+					})
+				}
+			case "plan":
+				content := strings.TrimSpace(p.Item.Text)
+				if content == "" {
+					content = strings.TrimSpace(buffered)
+				}
+				if content != "" {
+					i.broadcast(Event{
+						Type: "item_done", Role: "assistant", Kind: "plan",
+						TurnID: p.TurnID, ItemID: p.Item.ID, Data: content,
+						Timestamp: time.Now().UTC().Format(time.RFC3339),
+					})
+					i.recordMessage(transcript.Message{
+						ThreadID: p.ThreadID, TurnID: p.TurnID, ItemID: p.Item.ID,
+						Role: "assistant", Kind: "plan", Content: content,
+					})
+				}
+			case "webSearch":
+				wsMeta := map[string]any{"query": p.Item.Query}
 				i.broadcast(Event{
-					Type: "item_done", Role: "tool", Kind: "mcpToolCall",
-					TurnID: p.TurnID, ItemID: p.Item.ID, Data: buffered, Metadata: meta,
+					Type: "item_done", Role: "tool", Kind: "webSearch",
+					TurnID: p.TurnID, ItemID: p.Item.ID, Data: p.Item.Query, Metadata: wsMeta,
 					Timestamp: time.Now().UTC().Format(time.RFC3339),
 				})
 				i.recordMessage(transcript.Message{
 					ThreadID: p.ThreadID, TurnID: p.TurnID, ItemID: p.Item.ID,
-					Role: "tool", Kind: "mcpToolCall", Content: buffered, Metadata: marshalMeta(meta),
+					Role: "tool", Kind: "webSearch", Content: p.Item.Query, Metadata: marshalMeta(wsMeta),
+				})
+			case "mcpToolCall":
+				if meta == nil {
+					meta = map[string]any{}
+				}
+				if p.Item.Server != "" {
+					meta["server"] = p.Item.Server
+				}
+				if p.Item.Tool != "" {
+					meta["tool"] = p.Item.Tool
+				}
+				content := buffered
+				if content == "" && len(p.Item.Error) > 0 && string(p.Item.Error) != "null" {
+					content = string(p.Item.Error)
+				}
+				if content == "" && len(p.Item.Result) > 0 && string(p.Item.Result) != "null" {
+					content = string(p.Item.Result)
+				}
+				i.broadcast(Event{
+					Type: "item_done", Role: "tool", Kind: "mcpToolCall",
+					TurnID: p.TurnID, ItemID: p.Item.ID, Data: content, Metadata: meta,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+				i.recordMessage(transcript.Message{
+					ThreadID: p.ThreadID, TurnID: p.TurnID, ItemID: p.Item.ID,
+					Role: "tool", Kind: "mcpToolCall", Content: content, Metadata: marshalMeta(meta),
+				})
+			case "contextCompaction":
+				i.broadcast(Event{
+					Type: "item_done", Role: "system", Kind: "contextCompaction",
+					TurnID: p.TurnID, ItemID: p.Item.ID, Data: "Context compacted",
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+				i.recordMessage(transcript.Message{
+					ThreadID: p.ThreadID, TurnID: p.TurnID, ItemID: p.Item.ID,
+					Role: "system", Kind: "contextCompaction", Content: "Context compacted",
+				})
+			case "enteredReviewMode", "exitedReviewMode":
+				text := strings.TrimSpace(p.Item.Review)
+				if text == "" {
+					text = p.Item.Type
+				}
+				i.broadcast(Event{
+					Type: "item_done", Role: "system", Kind: p.Item.Type,
+					TurnID: p.TurnID, ItemID: p.Item.ID, Data: text,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+				i.recordMessage(transcript.Message{
+					ThreadID: p.ThreadID, TurnID: p.TurnID, ItemID: p.Item.ID,
+					Role: "system", Kind: p.Item.Type, Content: text,
+				})
+			case "userMessage":
+				// Already recorded by SendMessage (prompt/steer).
+			default:
+				if p.Item.Type == "" {
+					break
+				}
+				if meta == nil {
+					meta = map[string]any{}
+				}
+				if p.Item.Tool != "" {
+					meta["tool"] = p.Item.Tool
+				} else if p.Item.Name != "" {
+					meta["tool"] = p.Item.Name
+				}
+				if p.Item.Path != "" {
+					meta["path"] = p.Item.Path
+				} else if p.Item.SavedPath != "" {
+					meta["path"] = p.Item.SavedPath
+				}
+				content := buffered
+				switch {
+				case content != "":
+				case p.Item.Text != "":
+					content = p.Item.Text
+				case len(p.Item.Output) > 0 && string(p.Item.Output) != "null":
+					content = string(p.Item.Output)
+				case len(p.Item.Result) > 0 && string(p.Item.Result) != "null":
+					content = string(p.Item.Result)
+				case len(p.Item.Error) > 0 && string(p.Item.Error) != "null":
+					content = string(p.Item.Error)
+				case p.Item.Path != "":
+					content = p.Item.Path
+				case len(rawItem.Item) > 0:
+					content = string(rawItem.Item)
+				}
+				i.broadcast(Event{
+					Type: "item_done", Role: "tool", Kind: p.Item.Type,
+					TurnID: p.TurnID, ItemID: p.Item.ID, Data: content, Metadata: meta,
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+				})
+				i.recordMessage(transcript.Message{
+					ThreadID: p.ThreadID, TurnID: p.TurnID, ItemID: p.Item.ID,
+					Role: "tool", Kind: p.Item.Type, Content: content, Metadata: marshalMeta(meta),
 				})
 			}
 		}

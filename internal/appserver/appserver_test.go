@@ -58,6 +58,9 @@ for raw in sys.stdin:
         if "stay-busy" in text:
             emit({"method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": active_turn, "itemId": "m1", "delta": "working..."}})
         else:
+            emit({"method": "item/started", "params": {"threadId": thread_id, "turnId": active_turn, "item": {"id": "r1", "type": "reasoning"}}})
+            emit({"method": "item/reasoning/summaryTextDelta", "params": {"threadId": thread_id, "turnId": active_turn, "itemId": "r1", "delta": "thinking about " + text}})
+            emit({"method": "item/completed", "params": {"threadId": thread_id, "turnId": active_turn, "item": {"id": "r1", "type": "reasoning", "summary": ["thinking about " + text]}}})
             emit({"method": "item/started", "params": {"threadId": thread_id, "turnId": active_turn, "item": {"id": "c1", "type": "commandExecution", "command": "echo hi"}}})
             emit({"method": "item/commandExecution/outputDelta", "params": {"threadId": thread_id, "turnId": active_turn, "itemId": "c1", "delta": "hi\n"}})
             emit({"method": "item/completed", "params": {"threadId": thread_id, "turnId": active_turn, "item": {"id": "c1", "type": "commandExecution", "exitCode": 0}}})
@@ -333,11 +336,13 @@ func TestTranscriptPersistenceAndInstructionsSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListMessages: %v", err)
 	}
-	var hasUser, hasTool, hasAssistant, hasSync bool
+	var hasUser, hasReasoning, hasTool, hasAssistant, hasSync bool
 	for _, m := range msgs {
 		switch {
 		case m.Role == "user" && m.Kind == "prompt" && m.Content == "first task":
 			hasUser = true
+		case m.Role == "assistant" && m.Kind == "reasoning" && m.Content == "thinking about first task":
+			hasReasoning = true
 		case m.Role == "tool" && m.Kind == "commandExecution":
 			hasTool = true
 		case m.Role == "assistant" && m.Kind == "agentMessage" && m.Content == "echo:first task":
@@ -346,7 +351,7 @@ func TestTranscriptPersistenceAndInstructionsSync(t *testing.T) {
 			hasSync = true
 		}
 	}
-	if !hasUser || !hasTool || !hasAssistant || !hasSync {
-		t.Fatalf("missing expected transcript records: user=%v tool=%v assistant=%v sync=%v (msgs=%+v)", hasUser, hasTool, hasAssistant, hasSync, msgs)
+	if !hasUser || !hasReasoning || !hasTool || !hasAssistant || !hasSync {
+		t.Fatalf("missing expected transcript records: user=%v reasoning=%v tool=%v assistant=%v sync=%v (msgs=%+v)", hasUser, hasReasoning, hasTool, hasAssistant, hasSync, msgs)
 	}
 }

@@ -8,9 +8,9 @@ import { renderMarkdown } from "./markdown.js";
 
 export const initTerminals = () => Promise.resolve();
 
-const DEFAULT_HISTORY_LIMIT = 40;
-const MAX_HISTORY_LIMIT = 200;
-const MAX_RENDERED_ITEMS = 200;
+const DEFAULT_HISTORY_LIMIT = 120;
+const MAX_HISTORY_LIMIT = 1000;
+const MAX_RENDERED_ITEMS = 1000;
 
 async function request(path, payload) {
   const response = await fetch(new URL(path, location.href), payload
@@ -85,7 +85,16 @@ function toolSummary(kind, meta) {
     const title = [meta.server, meta.tool].filter(Boolean).join("/") || "mcp tool";
     return { badge: "MCP", title };
   }
-  return { badge: kind || "Tool", title: meta.command || meta.tool || "" };
+  if (kind === "webSearch") {
+    return { badge: "Search", title: meta.query || "web search" };
+  }
+  if (kind === "imageView" || kind === "imageGeneration") {
+    return { badge: "Image", title: meta.path || kind };
+  }
+  if (kind === "dynamicToolCall" || kind === "collabAgentToolCall" || kind === "functionCallOutput") {
+    return { badge: "Tool", title: meta.tool || kind };
+  }
+  return { badge: kind || "Tool", title: meta.command || meta.tool || meta.path || "" };
 }
 
 export class AgentTerminal {
@@ -167,7 +176,7 @@ export class AgentTerminal {
       this.loadTranscript().then(() => { if (this.state.live) this.connect(); });
     });
     this.moreButton.addEventListener("click", () => {
-      this.historyLimit = Math.min(MAX_HISTORY_LIMIT, this.historyLimit + 40);
+      this.historyLimit = Math.min(MAX_HISTORY_LIMIT, this.historyLimit + 120);
       this.loadTranscript();
     });
     this.element.querySelector(".expand").addEventListener("click", async () => {
@@ -334,7 +343,9 @@ export class AgentTerminal {
     if (msg.role === "user") {
       this.feed.append(this.buildUserBubble(msg.content ?? msg.data ?? "", msg.kind, ts));
     } else if (msg.role === "assistant") {
-      const node = this.buildAssistantBlock(msg.content ?? msg.data ?? "", ts, false);
+      const node = msg.kind === "reasoning"
+        ? this.buildThinkingBlock(msg.content ?? msg.data ?? "", ts, false)
+        : this.buildAssistantBlock(msg.content ?? msg.data ?? "", ts, false, msg.kind);
       if (msg.itemId) {
         node.el.dataset.itemId = msg.itemId;
         this.itemNodes.set(msg.itemId, node);
@@ -348,9 +359,19 @@ export class AgentTerminal {
       }
       this.feed.append(node.el);
     } else if (msg.role === "system") {
-      this.feed.append(this.buildSystemDivider(msg.kind === "instructionsSync" ? "Session instructions updated" : (msg.content ?? msg.data ?? ""), ts));
+      const label = msg.kind === "instructionsSync" ? "Session instructions updated"
+        : msg.kind === "contextCompaction" ? "Context compacted"
+        : (msg.content ?? msg.data ?? msg.kind ?? "System event");
+      this.feed.append(this.buildSystemDivider(label, ts));
     } else if (msg.role === "error") {
       this.feed.append(this.buildErrorBanner(msg.content ?? msg.data ?? "", ts));
+    } else {
+      const node = this.buildToolCard(msg.kind || msg.role || "event", meta, msg.content ?? msg.data ?? "", false);
+      if (msg.itemId) {
+        node.el.dataset.itemId = msg.itemId;
+        this.itemNodes.set(msg.itemId, node);
+      }
+      this.feed.append(node.el);
     }
     this.trimFeed();
   }
@@ -374,9 +395,15 @@ export class AgentTerminal {
     return row;
   }
 
-  buildAssistantBlock(text, ts, streaming) {
+  buildAssistantBlock(text, ts, streaming, kind = "agentMessage") {
     const row = document.createElement("div");
     row.className = "dsh-row dsh-row-assistant";
+    if (kind === "plan") {
+      const tag = document.createElement("div");
+      tag.className = "dsh-plan-label";
+      tag.textContent = "Plan";
+      row.append(tag);
+    }
     const body = document.createElement("div");
     body.className = "dsh-assistant-body dsh-md" + (streaming ? " streaming" : "");
     body.innerHTML = renderMarkdown(text);
@@ -387,7 +414,40 @@ export class AgentTerminal {
       meta.textContent = ts;
       row.append(meta);
     }
-    return { el: row, bodyEl: body, content: text, role: "assistant", kind: "agentMessage" };
+    return { el: row, bodyEl: body, content: text, role: "assistant", kind };
+  }
+
+  thinkingTitle(text, streaming) {
+    const base = streaming ? "Thinking..." : "Thought process";
+    const snippet = String(text || "").replace(/\s+/g, " ").trim();
+    if (!snippet) return base;
+    return `${base} · ${snippet.length > 90 ? snippet.slice(0, 90) + "…" : snippet}`;
+  }
+
+  buildThinkingBlock(text, ts, streaming) {
+    const details = document.createElement("details");
+    details.className = "dsh-thinking";
+    if (streaming) details.open = true;
+
+    const summary = document.createElement("summary");
+    summary.className = "dsh-thinking-head";
+    const label = document.createElement("span");
+    label.className = "dsh-thinking-label";
+    label.textContent = this.thinkingTitle(text, streaming);
+    summary.append(label);
+    if (ts) {
+      const timeEl = document.createElement("span");
+      timeEl.className = "dsh-msg-meta";
+      timeEl.textContent = ts;
+      summary.append(timeEl);
+    }
+
+    const body = document.createElement("div");
+    body.className = "dsh-thinking-body dsh-md" + (streaming ? " streaming" : "");
+    body.innerHTML = renderMarkdown(text);
+
+    details.append(summary, body);
+    return { el: details, bodyEl: body, labelEl: label, content: text, role: "assistant", kind: "reasoning" };
   }
 
   buildToolCard(kind, meta, output, running) {
@@ -474,7 +534,9 @@ export class AgentTerminal {
       if (id && this.itemNodes.has(id)) return;
       let node;
       if (msg.role === "assistant") {
-        node = this.buildAssistantBlock("", formatTime(msg.timestamp), true);
+        node = msg.kind === "reasoning"
+          ? this.buildThinkingBlock("", formatTime(msg.timestamp), true)
+          : this.buildAssistantBlock("", formatTime(msg.timestamp), true, msg.kind);
       } else {
         node = this.buildToolCard(msg.kind, msg.metadata || {}, "", true);
       }
@@ -493,7 +555,9 @@ export class AgentTerminal {
       let node = id ? this.itemNodes.get(id) : null;
       if (!node) {
         node = msg.role === "assistant"
-          ? this.buildAssistantBlock("", formatTime(msg.timestamp), true)
+          ? (msg.kind === "reasoning"
+            ? this.buildThinkingBlock("", formatTime(msg.timestamp), true)
+            : this.buildAssistantBlock("", formatTime(msg.timestamp), true, msg.kind))
           : this.buildToolCard(msg.kind, msg.metadata || {}, "", true);
         if (id) {
           node.el.dataset.itemId = id;
@@ -505,6 +569,9 @@ export class AgentTerminal {
       node.content += msg.data || "";
       if (node.role === "assistant") {
         node.bodyEl.innerHTML = renderMarkdown(node.content);
+        if (node.kind === "reasoning" && node.labelEl) {
+          node.labelEl.textContent = this.thinkingTitle(node.content, true);
+        }
       } else {
         node.bodyEl.textContent = node.content;
       }
@@ -530,6 +597,15 @@ export class AgentTerminal {
       if (node.role === "assistant") {
         node.bodyEl.classList.remove("streaming");
         node.bodyEl.innerHTML = renderMarkdown(node.content);
+        if (node.kind === "reasoning") {
+          if (node.labelEl) node.labelEl.textContent = this.thinkingTitle(node.content, false);
+          if (!node.content.trim()) {
+            node.el.remove();
+            if (id) this.itemNodes.delete(id);
+          } else {
+            node.el.open = false;
+          }
+        }
       } else {
         const meta = { ...(node.meta || {}), ...(msg.metadata || {}) };
         node.meta = meta;
