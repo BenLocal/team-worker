@@ -104,7 +104,14 @@ sed -i -E 's|^(    image: ).*|\1$image|' docker-compose.yml
 docker-compose config >/dev/null
 docker-compose up -d"
 
-echo "waiting for the container to settle"
-sleep 60
+# The entrypoint starts Nginx only after the daemon resumed every agent,
+# which took about three minutes with 18 app-server agents.
+echo "waiting for the deployment to answer"
+for _ in $(seq 60); do
+    if team-worker --remote "$remote" config health >/dev/null 2>&1; then
+        break
+    fi
+    sleep 10
+done
 ah --timeout 60s connect "$host" "docker inspect \$(cd '$dir' && docker-compose ps -q) --format 'image={{.Config.Image}} restarts={{.RestartCount}}'"
 team-worker --remote "$remote" agent list "$team"
