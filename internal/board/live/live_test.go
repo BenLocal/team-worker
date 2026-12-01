@@ -189,3 +189,94 @@ func TestInterruptNotBlockedBySlowSend(t *testing.T) {
 	}
 	t.Fatal("interrupt was not delivered while a message send was pending")
 }
+
+// boundaryHandler serves terms the way newHandler does, keeping terms
+// reachable so a test can move its clock or fill its viewer slots.
+func boundaryHandler(terms *terminals) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/terminal/ticket", terms.handleTicket)
+	mux.HandleFunc("GET /api/terminal/ws", terms.handleWS)
+	return mux
+}
+
+func newBoundaryTerminals() *terminals {
+	src := &fakeSource{ch: make(chan appserver.Event, 1)}
+	return newTerminals(func(_ context.Context, team, agent string) (string, error) {
+		return team + "/" + agent, nil
+	}, src)
+}
+
+// wsRequest is a stream request from the page's own origin (httptest's host).
+func wsRequest(ticket, origin string) *http.Request {
+	r := httptest.NewRequest(http.MethodGet, "/api/terminal/ws?ticket="+ticket, nil)
+	r.Header.Set("Origin", origin)
+	return r
+}
+
+func TestStreamRejectsForeignOrigins(t *testing.T) {
+	terms := newBoundaryTerminals()
+	h := boundaryHandler(terms)
+	req := httptest.NewRequest(http.MethodPost, "/api/terminal/ticket", strings.NewReader(`{"team":"demo","agent":"alice"}`))
+	req.Header.Set("Origin", "http://evil.example")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("ticket from a foreign origin: %d", rec.Code)
+	}
+	token, err := terms.tickets.issue(ticket{key: "demo/alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, wsRequest(token, "http://evil.example"))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("stream from a foreign origin: %d", rec.Code)
+	}
+	if _, ok := terms.tickets.take(token); !ok {
+		t.Fatal("a rejected origin must not use up the ticket")
+	}
+}
+
+func TestStreamTicketIsSingleUseAndExpires(t *testing.T) {
+	terms := newBoundaryTerminals()
+	used, err := terms.tickets.issue(ticket{key: "demo/alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := terms.tickets.take(used); !ok {
+		t.Fatal("fresh ticket rejected")
+	}
+	rec := httptest.NewRecorder()
+	boundaryHandler(terms).ServeHTTP(rec, wsRequest(used, "http://example.com"))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("replayed ticket: %d", rec.Code)
+	}
+	stale, err := terms.tickets.issue(ticket{key: "demo/alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(ticketTTL + time.Second)
+	terms.tickets.now = func() time.Time { return later }
+	rec = httptest.NewRecorder()
+	boundaryHandler(terms).ServeHTTP(rec, wsRequest(stale, "http://example.com"))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expired ticket: %d", rec.Code)
+	}
+}
+
+func TestStreamViewerLimit(t *testing.T) {
+	terms := newBoundaryTerminals()
+	terms.viewers.Store(maxViewers)
+	token, err := terms.tickets.issue(ticket{key: "demo/alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	boundaryHandler(terms).ServeHTTP(rec, wsRequest(token, "http://example.com"))
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("viewer over the limit: %d", rec.Code)
+	}
+	if got := terms.viewers.Load(); got != maxViewers {
+		t.Fatalf("a rejected viewer changed the count to %d", got)
+	}
+}
