@@ -54,6 +54,35 @@ func TestKeepaliveHasBoundedRetriesAndExactResume(t *testing.T) {
 	}
 }
 
+// TestKeepaliveContextFollowsEachRestart runs the supervisor the way spawn
+// does, with TEAM_WORKER_RUN_ID set: each restart must build the personal
+// context for its own new run, which the daemon only serves to the current one.
+func TestKeepaliveContextFollowsEachRestart(t *testing.T) {
+	h := newHarness(t)
+	command, log := supervisedFixture(t, h, 3)
+	t.Setenv("TEAM_WORKER_RUN_ID", "initial")
+	out, ok := h.run("--json", "lifecycle", "supervise", "--team", "demo", "--agent", "alice", "--run-id", "initial", "--", command)
+	if ok || !strings.Contains(out, "restart limit") {
+		t.Fatalf("%v %s", ok, out)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"); len(lines) != 4 {
+		t.Fatalf("want the first run and 3 restarts, got %q", data)
+	}
+	ctx := context.Background()
+	current, err := h.api.GetAgent(ctx, "demo", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := h.api.Memory(ctx, model.MemoryIdentity{Team: "demo", Name: "alice"}, "status", model.MemoryRequest{})
+	if err != nil || res.Status == nil || res.Status.RunID != current.RunID || current.RunID == "initial" {
+		t.Fatalf("personal context was built for run %+v, agent is on %q: %v", res.Status, current.RunID, err)
+	}
+}
+
 func TestStopIntentPreventsSupervisorLaunch(t *testing.T) {
 	h := newHarness(t)
 	command, log := supervisedFixture(t, h, 2)

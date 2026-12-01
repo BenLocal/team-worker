@@ -366,7 +366,7 @@ func (a *app) hookSessionStartCmd() *cobra.Command {
 			if in.Source == "startup" {
 				return nil
 			}
-			text, err := a.teamContext(cmd.Context(), t, in.Cwd)
+			text, err := a.teamContext(cmd.Context(), t, in.Cwd, os.Getenv("TEAM_WORKER_RUN_ID"))
 			if err == nil {
 				a.hookContext("SessionStart", fmt.Sprintf("Your conversation was restarted (%s). "+
 					"Your team-worker context:\n\n%s", in.Source, text))
@@ -400,7 +400,9 @@ func (a *app) hookPromptSubmitCmd() *cobra.Command {
 }
 
 // teamContext restores saved instructions and the current task board.
-func (a *app) teamContext(ctx context.Context, t hookTarget, cwd string) (string, error) {
+// teamContext builds the restored context for run runID, which must be the
+// agent's current run.
+func (a *app) teamContext(ctx context.Context, t hookTarget, cwd, runID string) (string, error) {
 	c := a.client()
 	team, err := c.GetTeam(ctx, t.team)
 	if err != nil {
@@ -434,7 +436,7 @@ func (a *app) teamContext(ctx context.Context, t hookTarget, cwd string) (string
 		}
 		taskText = label + " right now:\n" + taskLines(tasks)
 	}
-	personal, err := c.Memory(ctx, model.MemoryIdentity{Team: t.team, Name: t.agent, User: t.user}, "context", model.MemoryRequest{RunID: os.Getenv("TEAM_WORKER_RUN_ID")})
+	personal, err := c.Memory(ctx, model.MemoryIdentity{Team: t.team, Name: t.agent, User: t.user}, "context", model.MemoryRequest{RunID: runID})
 	if err != nil {
 		return "", err
 	}

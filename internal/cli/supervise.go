@@ -237,28 +237,6 @@ func (a *app) supervise(ctx context.Context, team, name, runID string, command [
 		if err != nil {
 			return err
 		}
-		role := "worker"
-		if config.IdentityFromEnv().IsLeader {
-			role = "leader"
-		}
-		var contextText string
-		if err := a.retryDaemon(ctx, "read team context", func() (err error) {
-			contextText, err = a.teamContext(ctx, hookTarget{team: team, agent: name, user: user, role: role}, session.Cwd)
-			return err
-		}); err != nil {
-			return err
-		}
-		plan := registry.For(session.Command).Prepare(agent.Session{Command: native, Prompt: "Resume your saved conversation. Re-check task ownership before continuing.\n" + contextText,
-			Interactive: false, SkipPermissions: session.SkipPermissions, Team: team, AgentName: name,
-			Leader: config.IdentityFromEnv().IsLeader, WorkerBin: workerBinary(), StateDir: filepath.Join(config.DataDir(), "run")})
-		for _, file := range plan.Files {
-			if err := os.MkdirAll(filepath.Dir(file.Path), 0o700); err != nil {
-				return err
-			}
-			if err := os.WriteFile(file.Path, file.Content, 0o600); err != nil {
-				return err
-			}
-		}
 		next := rec
 		next.PreviousRunID, next.RunID, next.StopRequested = runID, store.NewAgentID(), false
 		if err := a.retryDaemon(ctx, "register restart", func() error {
@@ -284,6 +262,33 @@ func (a *app) supervise(ctx context.Context, team, name, runID string, command [
 				return errors.Join(err, exitErr)
 			}
 			return err
+		}
+		// The personal context is tied to a run: it is built only now, for
+		// the run just registered, which the child acknowledges as its own.
+		role := "worker"
+		if config.IdentityFromEnv().IsLeader {
+			role = "leader"
+		}
+		var contextText string
+		if err := a.retryDaemon(ctx, "read team context", func() (err error) {
+			contextText, err = a.teamContext(ctx, hookTarget{team: team, agent: name, user: user, role: role}, session.Cwd, runID)
+			return err
+		}); err != nil {
+			if _, exitErr := c.AgentExitedRun(ctx, team, name, runID, -1); exitErr != nil {
+				return errors.Join(err, exitErr)
+			}
+			return err
+		}
+		plan := registry.For(session.Command).Prepare(agent.Session{Command: native, Prompt: "Resume your saved conversation. Re-check task ownership before continuing.\n" + contextText,
+			Interactive: false, SkipPermissions: session.SkipPermissions, Team: team, AgentName: name,
+			Leader: config.IdentityFromEnv().IsLeader, WorkerBin: workerBinary(), StateDir: filepath.Join(config.DataDir(), "run")})
+		for _, file := range plan.Files {
+			if err := os.MkdirAll(filepath.Dir(file.Path), 0o700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(file.Path, file.Content, 0o600); err != nil {
+				return err
+			}
 		}
 		command = plan.Args
 		stdin = nil
