@@ -157,7 +157,6 @@ func Run(ctx context.Context, opts Options) error {
 	})
 	workers.Go(func() { NewDeliverer(st, handler.hub, handler.AppServer(), log).Run(baseCtx) })
 	workers.Go(func() { NewHookRunner(st, handler.hub, log).Run(baseCtx) })
-	workers.Go(func() { NewAutoReviewer(st, handler.hub, log).Run(baseCtx) })
 	workers.Go(func() {
 		boardURL := strings.TrimRight(os.Getenv("TEAM_WORKER_WEB_URL"), "/")
 		if boardURL != "" {

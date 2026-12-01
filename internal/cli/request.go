@@ -14,8 +14,8 @@ import (
 )
 
 func (a *app) requestCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "request", Short: "Decision requests: the leader asks the operator to decide, the operator (or the AI auto reviewer) decides"}
-	cmd.AddCommand(a.requestCreateCmd(), a.requestListCmd(), a.requestShowCmd(), a.requestDecideCmd(), a.requestAutoCmd())
+	cmd := &cobra.Command{Use: "request", Short: "Decision requests: the leader asks the operator to decide, the operator decides"}
+	cmd.AddCommand(a.requestCreateCmd(), a.requestListCmd(), a.requestShowCmd(), a.requestDecideCmd())
 	return cmd
 }
 
@@ -69,7 +69,7 @@ func (a *app) requestCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&bodyFile, "body-file", "", "Read the body from this file (- for stdin)")
 	cmd.Flags().StringArrayVar(&options, "option", nil, "An option as KEY=LABEL, e.g. A=\"keep it as is\" (repeat, in order)")
 	cmd.Flags().StringVar(&recommend, "recommend", "", "Key of the option you recommend")
-	cmd.Flags().BoolVar(&human, "human", false, "Only a human may decide; the AI auto reviewer leaves it alone")
+	cmd.Flags().BoolVar(&human, "human", false, "Mark the request for a person to decide")
 	cmd.Flags().StringVar(&from, "from", "", "Requester (default: this agent's name)")
 	return cmd
 }
@@ -139,12 +139,6 @@ func (a *app) requestShowCmd() *cobra.Command {
 				if r.Reply != "" {
 					fmt.Fprintf(w, "Reply:     %s\n", r.Reply)
 				}
-				if r.AutoReason != "" {
-					fmt.Fprintf(w, "AI reason: %s\n", r.AutoReason)
-				}
-				if r.AutoNote != "" && r.Status == model.DecisionPending {
-					fmt.Fprintf(w, "AI note:   %s\n", r.AutoNote)
-				}
 				if r.Body != "" {
 					fmt.Fprintf(w, "\n%s\n", strings.TrimRight(r.Body, "\n"))
 				}
@@ -159,7 +153,7 @@ func (a *app) requestDecideCmd() *cobra.Command {
 	var approve, reject bool
 	cmd := &cobra.Command{
 		Use:   "decide TEAM REQUEST_ID (--choice KEY [-m note] | --approve [-m note] | --reject -m reason | --reply text)",
-		Short: "Decide a pending request as the operator, or override the AI auto reviewer's decision",
+		Short: "Decide a pending request as the operator",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in := store.DecideInput{Choice: choice, Reply: message, DecidedBy: a.decider()}
@@ -206,123 +200,4 @@ func (a *app) decider() string {
 		return config.IdentityFromEnv().AgentName
 	}
 	return store.OperatorInbox
-}
-
-func (a *app) requestAutoCmd() *cobra.Command {
-	var modelName, from, to, timeZone string
-	var allDay, includeHuman bool
-	cmd := &cobra.Command{
-		Use:   "auto TEAM [on|off]",
-		Short: "Show or switch the AI auto review of a team's decision requests",
-		Long: `Show or switch the AI auto review of a team's decision requests.
-
-With --from and --to the review only runs inside a daily window that
-includes --from and excludes --to; an end before the start crosses
-midnight (22:00-08:00 is 22:00 today until 08:00 tomorrow). Requests made
-outside the window wait and are reviewed once it opens.
-
-Human-only requests are left to a person unless --include-human=true; the
-reviewer may then only approve them or leave them to the operator. Switching
-on or off keeps the model, the window and --include-human set earlier unless
-they are given.`,
-		Example: `  team-worker request auto my-team on --from 22:00 --to 08:00 --tz Asia/Shanghai
-  team-worker request auto my-team on --all-day
-  team-worker request auto my-team on --include-human=true
-  team-worker request auto my-team`,
-		Args: cobra.RangeArgs(1, 2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c := a.client()
-			flags := cmd.Flags()
-			changed := flags.Changed("model") || flags.Changed("from") || flags.Changed("to") || flags.Changed("tz") || allDay ||
-				flags.Changed("include-human")
-			if allDay && (flags.Changed("from") || flags.Changed("to") || flags.Changed("tz")) {
-				return a.fail(fmt.Errorf("--all-day clears the window; do not combine it with --from, --to or --tz"))
-			}
-			var setting model.AutoReviewStatus
-			var err error
-			switch {
-			case len(args) == 1:
-				if changed {
-					return a.fail(fmt.Errorf("give on or off with --model, --from, --to, --tz, --all-day or --include-human"))
-				}
-				setting, err = c.AutoReview(cmd.Context(), args[0])
-			case args[1] == "on" || args[1] == "off":
-				// Switching on or off keeps the model and window set earlier.
-				var current model.AutoReviewStatus
-				if current, err = c.AutoReview(cmd.Context(), args[0]); err != nil {
-					return a.fail(err)
-				}
-				next := current.AutoReview
-				next.Enabled = args[1] == "on"
-				if flags.Changed("model") {
-					next.Model = modelName
-				}
-				if flags.Changed("from") {
-					next.From = from
-				}
-				if flags.Changed("to") {
-					next.To = to
-				}
-				if flags.Changed("tz") {
-					next.TimeZone = timeZone
-				}
-				if allDay {
-					next.From, next.To, next.TimeZone = "", "", ""
-				}
-				if flags.Changed("include-human") {
-					next.IncludeHuman = includeHuman
-				}
-				setting, err = c.SetAutoReview(cmd.Context(), args[0], next)
-			default:
-				return a.fail(fmt.Errorf("invalid state %q: use on or off", args[1]))
-			}
-			if err != nil {
-				return a.fail(err)
-			}
-			a.emit(setting, func(w io.Writer) {
-				fmt.Fprintf(w, "Auto review for %s: %s\n", args[0], describeAutoReview(setting))
-			})
-			return nil
-		},
-	}
-	cmd.Flags().StringVar(&modelName, "model", "", "Model the reviewer runs with; \"\" for the reviewer command's default (default: keep the current one)")
-	cmd.Flags().StringVar(&from, "from", "", "Start of the daily review window, HH:MM 24-hour (default: keep the current one)")
-	cmd.Flags().StringVar(&to, "to", "", "End of the daily review window, HH:MM 24-hour, excluded; before --from crosses midnight (default: keep the current one)")
-	cmd.Flags().StringVar(&timeZone, "tz", "", "IANA time zone of the window, e.g. Asia/Shanghai; \"\" for the daemon's local time (default: keep the current one)")
-	cmd.Flags().BoolVar(&allDay, "all-day", false, "Clear the window and review all day")
-	cmd.Flags().BoolVar(&includeHuman, "include-human", false,
-		"Also review human-only requests, which the AI may only approve; --include-human=false leaves them to a person (default: keep the current one)")
-	return cmd
-}
-
-// describeAutoReview is the one-line state of an auto review setting, e.g.
-// "on (model: default), 22:00-08:00 Asia/Shanghai, human-only requests too,
-// active now".
-func describeAutoReview(s model.AutoReviewStatus) string {
-	state := "off"
-	if s.Enabled {
-		state = "on"
-	}
-	m := s.Model
-	if m == "" {
-		m = "default"
-	}
-	text := fmt.Sprintf("%s (model: %s)", state, m)
-	if s.HasWindow() {
-		zone := s.TimeZone
-		if zone == "" {
-			zone = "daemon time (" + s.DaemonZone + ")"
-		}
-		text += fmt.Sprintf(", %s-%s %s", s.From, s.To, zone)
-	}
-	if s.IncludeHuman {
-		text += ", human-only requests too"
-	}
-	switch {
-	case s.Active:
-		text += ", active now"
-	case s.Enabled:
-		text += ", outside the window now"
-	}
-	return text
 }

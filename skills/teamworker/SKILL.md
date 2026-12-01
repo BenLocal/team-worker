@@ -88,7 +88,6 @@ tw request decide <team> <请示ID> --reply "<答复>"
 ```
 
 - 只替用户转达**用户自己的决定**，不要自己替用户选；标了 human only 的请示尤其如此。
-- 团队打开了 AI 自动审核（`tw request auto <team>` 查看）时，部分请示已经由 `auto` 决定，`show` 里有 AI 理由；用户要改时照常 `decide`，会覆盖 AI 的决定并通知 Leader。
 
 ### 5. 续接成员（保住上下文）
 

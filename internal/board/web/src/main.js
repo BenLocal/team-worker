@@ -27,7 +27,7 @@ const state = {
   doneShown: DONE_PAGE, open: new Set(), resultOpen: new Set(), oversight: {}, openPlans: new Set(), approvalsTab: "requests",
   // Decision request cards: open bodies, the action being written per
   // request, requests being sent, their errors and AI decisions being overridden.
-  req: { open: new Set(), form: {}, busy: new Set(), errors: {}, overriding: new Set(), autoBusy: false, autoError: "", autoWindow: null },
+  req: { open: new Set(), form: {}, busy: new Set(), errors: {} },
   msgShown: MSG_PAGE, range: null, selected: null, follow: true,
   keys: {}, links: [],
   // Terminals show one member at a time unless the grid was chosen; the
@@ -566,9 +566,9 @@ function renderApprovals() {
   // next refresh draws it once the field is left.
   if (box.contains(document.activeElement) && document.activeElement.matches("textarea, input[type=text], input[type=time]")) return;
   const rq = state.req;
-  if (!changed("approvals", [team, ov && [ov.requests, ov.autoReview, ov.plans, ov.joinRequests], [...state.openPlans],
+  if (!changed("approvals", [team, ov && [ov.requests, ov.plans, ov.joinRequests], [...state.openPlans],
     state.approvalsTab, [...rq.open], Object.entries(rq.form).map(([id, f]) => [id, f.mode, f.choice]), [...rq.busy],
-    rq.errors, [...rq.overriding], rq.autoBusy, rq.autoError])) return;
+    rq.errors])) return;
   if (!ov) { box.replaceChildren(el("p", { class: "muted" }, "Loading approvals…")); return; }
   const requests = ov.requests || [];
   const counts = { requests: pendingOf(requests), plans: pendingOf(ov.plans), joins: pendingOf(ov.joinRequests) };
@@ -618,85 +618,23 @@ function renderApprovals() {
 
 /* decision requests: the leader asks the operator; the board decides as the operator */
 const when = (ts) => ts ? new Date(ts).toLocaleString() : "";
-const isAuto = (by) => by === "auto" || (by || "").startsWith("auto:");
 function renderRequests(team, ov, requests) {
   const sorted = [...requests].sort((a, b) => ((a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1))
     || (b.createdAt || "").localeCompare(a.createdAt || ""));
   return el("section", { class: "approval-group requests", "aria-label": "Decision requests" },
-    autoReviewBox(team, ov.autoReview || { enabled: false }),
     el("h2", {}, "Decision requests", el("span", { class: "n" }, String(requests.length))),
     sorted.length ? sorted.map((r) => requestCard(team, r))
       : el("p", { class: "muted" }, "No decision requests. The leader asks you to decide with team-worker request create."));
-}
-function autoReviewBox(team, auto) {
-  const rq = state.req;
-  const saved = { from: auto.from || "", to: auto.to || "", timeZone: auto.timeZone || "" };
-  // rq.autoWindow is the window being edited, until it is saved.
-  const win = rq.autoWindow || saved;
-  const sameWindow = (a, b) => a.from === b.from && a.to === b.to && a.timeZone === b.timeZone;
-  const save = async (next, savesWindow) => {
-    rq.autoBusy = true; rq.autoError = "";
-    rerenderApprovals();
-    try {
-      state.oversight[team].autoReview = await send("PUT", "api/teams/" + encodeURIComponent(team) + "/auto-review", next);
-      if (savesWindow) rq.autoWindow = null;
-    } catch (e) { rq.autoError = "Cannot change auto review: " + e.message; }
-    rq.autoBusy = false;
-    rerenderApprovals();
-    refreshOversight();
-  };
-  // Every save sends the whole setting: the saved window unless it is the
-  // window being saved.
-  const setting = (over) => ({ enabled: auto.enabled, model: auto.model || "", includeHuman: !!auto.includeHuman, ...saved, ...over });
-  const model = el("input", { type: "text", class: "auto-model", placeholder: "default model", value: auto.model || "",
-    "aria-label": "Model for auto review", disabled: rq.autoBusy, spellcheck: "false",
-    onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); },
-    onchange: (e) => save(setting({ model: e.target.value.trim() })) });
-  const saveWindow = () => save(setting({ model: model.value.trim(), ...(rq.autoWindow || saved) }), true);
-  const saveBtn = el("button", { type: "button", class: "quiet-btn", disabled: rq.autoBusy || sameWindow(win, saved),
-    onclick: saveWindow }, "Save window");
-  const edit = (key) => (e) => {
-    rq.autoWindow = { ...(rq.autoWindow || saved), [key]: e.target.value.trim() };
-    saveBtn.disabled = rq.autoBusy || sameWindow(rq.autoWindow, saved);
-  };
-  const time = (key, label) => el("label", { class: "auto-time" }, el("span", {}, label),
-    el("input", { type: "time", value: win[key], disabled: rq.autoBusy, "aria-label": label + " of the auto review window", oninput: edit(key) }));
-  const zone = el("input", { type: "text", class: "auto-model auto-zone", value: win.timeZone, disabled: rq.autoBusy, spellcheck: "false",
-    placeholder: auto.daemonZone ? `daemon time (${auto.daemonZone})` : "daemon local time", "aria-label": "Time zone of the auto review window",
-    oninput: edit("timeZone"), onkeydown: (e) => { if (e.key === "Enter" && !saveBtn.disabled) saveWindow(); } });
-  const status = auto.active ? el("span", { class: "auto-state on" }, "Active now")
-    : auto.enabled && auto.from ? el("span", { class: "auto-state" }, `Outside the window (next starts ${auto.from})`) : null;
-  return el("div", { class: "auto-review" + (auto.enabled ? " on" : "") },
-    el("label", { class: "auto-toggle" },
-      el("input", { type: "checkbox", checked: auto.enabled, disabled: rq.autoBusy,
-        onchange: (e) => save(setting({ enabled: e.target.checked, model: model.value.trim() })) }),
-      el("span", {}, "Auto review (AI)")),
-    model,
-    status,
-    el("div", { class: "auto-window", role: "group", "aria-label": "Daily auto review window" },
-      time("from", "From"), time("to", "To"), zone, saveBtn),
-    el("p", { class: "hint" }, "Leave both empty to review all day; an end before the start crosses midnight. "
-      + "Requests made outside the window wait until it opens."),
-    el("p", { class: "hint" }, "When on, an AI model decides pending requests for you and escalates risky ones (destructive, "
-      + "outside the team instructions, cost, not enough information). Each request is reviewed once; you can override its decision. "
-      + "Requests marked human only are left for a person unless the option below is on."),
-    el("label", { class: "auto-toggle auto-human" },
-      el("input", { type: "checkbox", checked: !!auto.includeHuman, disabled: rq.autoBusy,
-        onchange: (e) => save(setting({ includeHuman: e.target.checked, model: model.value.trim() })) }),
-      el("span", {}, "Also review human-only requests")),
-    el("p", { class: "hint" }, "The AI may only approve them or leave them to you; destructive or unauthorized actions are still escalated."),
-    rq.autoError ? el("p", { class: "notice error" }, rq.autoError) : null);
 }
 function decisionText(r) {
   const label = (r.options || []).find((o) => o.key === r.choice)?.label;
   const what = r.status === "approved" ? (r.choice ? `Approved ${r.choice}${label ? ` (${label})` : ""}` : "Approved")
     : r.status === "rejected" ? "Rejected" : "Answered";
-  return `${what} by ${isAuto(r.decidedBy) ? r.decidedBy + " (AI)" : r.decidedBy}, ${when(r.decidedAt)}`;
+  return `${what} by ${r.decidedBy}, ${when(r.decidedAt)}`;
 }
 function requestCard(team, r) {
   const rq = state.req;
   const pending = r.status === "pending";
-  const acting = pending || rq.overriding.has(r.id);
   const replyLabel = r.status === "rejected" ? "Reason" : r.status === "answered" ? "Answer" : "Note";
   const details = r.body ? el("details", { class: "request-body", open: rq.open.has(r.id) },
     el("summary", {}, "Details"), el("pre", { class: "plan-text" }, r.body)) : null;
@@ -710,13 +648,7 @@ function requestCard(team, r) {
     details,
     !pending ? el("p", { class: "feedback" }, decisionText(r)) : null,
     !pending && r.reply ? el("p", { class: "feedback" }, `${replyLabel}: ${r.reply}`) : null,
-    !pending && r.autoReason ? el("p", { class: "feedback ai" }, (isAuto(r.decidedBy) ? "AI reason: " : "Earlier AI review: ") + r.autoReason) : null,
-    pending && r.autoNote ? el("p", { class: "feedback ai" }, "AI did not decide: " + r.autoNote) : null,
-    !pending && isAuto(r.decidedBy) ? el("div", { class: "request-actions" },
-      el("button", { type: "button", class: "quiet-btn", "aria-expanded": String(rq.overriding.has(r.id)), disabled: rq.busy.has(r.id),
-        onclick: () => { rq.overriding.has(r.id) ? rq.overriding.delete(r.id) : rq.overriding.add(r.id); delete rq.form[r.id]; rerenderApprovals(); } },
-      rq.overriding.has(r.id) ? "Cancel override" : "Override")) : null,
-    acting ? requestActions(team, r) : null,
+    pending ? requestActions(team, r) : null,
     rq.errors[r.id] ? el("p", { class: "notice error" }, rq.errors[r.id]) : null);
 }
 function requestActions(team, r) {
@@ -750,7 +682,6 @@ function requestActions(team, r) {
       await send("POST", `api/teams/${encodeURIComponent(team)}/requests/${encodeURIComponent(r.id)}/decide`,
         { action: form.mode, choice: form.choice || "", reply: text.value.trim() });
       delete rq.form[r.id];
-      rq.overriding.delete(r.id);
     } catch (e) { rq.errors[r.id] = "Cannot decide: " + e.message; }
     rq.busy.delete(r.id);
     rerenderApprovals();
@@ -1124,7 +1055,7 @@ function selectTeam(name) {
   renderRail();
   if (state.boards[name]) { buildMain(); update(); } else showNotice("Loading " + name + "…");
   state.openPlans.clear();
-  Object.assign(state.req, { open: new Set(), form: {}, busy: new Set(), errors: {}, overriding: new Set(), autoBusy: false, autoError: "", autoWindow: null });
+  Object.assign(state.req, { open: new Set(), form: {}, busy: new Set(), errors: {} });
   refreshSelected();
   refreshOversight();
 }

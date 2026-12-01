@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/benlocal/team-worker/internal/client"
-	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/store"
 )
 
@@ -113,14 +112,6 @@ func newHandler(c *client.Client, terminals http.Handler) http.Handler {
 		req, err := c.DecideRequest(r.Context(), r.PathValue("team"), r.PathValue("id"),
 			store.DecideInput{Action: in.Action, Choice: in.Choice, Reply: in.Reply, DecidedBy: store.OperatorInbox})
 		reply(w, req, err)
-	})
-	mux.HandleFunc("PUT /api/teams/{team}/auto-review", func(w http.ResponseWriter, r *http.Request) {
-		var in model.AutoReview
-		if !decodeJSON(w, r, &in) {
-			return
-		}
-		a, err := c.SetAutoReview(r.Context(), r.PathValue("team"), in)
-		reply(w, a, err)
 	})
 	// The daemon reads the screen on its machine, wherever this board runs.
 	mux.HandleFunc("GET /api/teams/{team}/agents/{name}/screen", func(w http.ResponseWriter, r *http.Request) {

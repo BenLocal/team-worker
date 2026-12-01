@@ -2,7 +2,6 @@ package server
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/store"
@@ -14,8 +13,6 @@ func (s *Server) decisionRoutes() {
 	m.HandleFunc("POST /v1/teams/{team}/requests", s.createDecision)
 	m.HandleFunc("GET /v1/teams/{team}/requests/{id}", s.getDecision)
 	m.HandleFunc("POST /v1/teams/{team}/requests/{id}/decide", s.decideRequest)
-	m.HandleFunc("GET /v1/teams/{team}/auto-review", s.getAutoReview)
-	m.HandleFunc("PUT /v1/teams/{team}/auto-review", s.setAutoReview)
 }
 
 func (s *Server) listDecisions(w http.ResponseWriter, r *http.Request) {
@@ -42,8 +39,7 @@ func (s *Server) getDecision(w http.ResponseWriter, r *http.Request) {
 	respond(w, req, err)
 }
 
-// decideRequest decides as the operator unless the body names another
-// decider; the AI auto reviewer decides inside the daemon, never over HTTP.
+// decideRequest decides as the operator unless the body names another decider.
 func (s *Server) decideRequest(w http.ResponseWriter, r *http.Request) {
 	var in store.DecideInput
 	if !decode(w, r, &in) {
@@ -59,23 +55,4 @@ func (s *Server) decideRequest(w http.ResponseWriter, r *http.Request) {
 			"choice", req.Choice, "by", req.DecidedBy)
 	}
 	respond(w, req, err)
-}
-
-func (s *Server) getAutoReview(w http.ResponseWriter, r *http.Request) {
-	a, err := s.store.AutoReviewSetting(r.Context(), r.PathValue("team"))
-	respond(w, model.NewAutoReviewStatus(a, time.Now()), err)
-}
-
-func (s *Server) setAutoReview(w http.ResponseWriter, r *http.Request) {
-	var in model.AutoReview
-	if !decode(w, r, &in) {
-		return
-	}
-	team := r.PathValue("team")
-	a, err := s.store.SetAutoReview(r.Context(), team, in)
-	if err == nil {
-		s.log.Info("auto review changed", "team", team, "enabled", a.Enabled, "model", a.Model,
-			"from", a.From, "to", a.To, "timeZone", a.TimeZone, "includeHuman", a.IncludeHuman)
-	}
-	respond(w, model.NewAutoReviewStatus(a, time.Now()), err)
 }

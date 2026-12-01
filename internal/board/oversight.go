@@ -12,7 +12,6 @@ import (
 // oversightView is everything the page shows about approvals and spending.
 type oversightView struct {
 	Requests     []model.DecisionRequest `json:"requests"`
-	AutoReview   model.AutoReviewStatus  `json:"autoReview"`
 	Plans        []model.Plan            `json:"plans"`
 	JoinRequests []model.JoinRequest     `json:"joinRequests"`
 	Budget       model.Budget            `json:"budget"`
@@ -25,9 +24,6 @@ func oversight(ctx context.Context, c *client.Client, team string) (oversightVie
 	var v oversightView
 	var err error
 	if v.Requests, err = c.ListDecisionRequests(ctx, team, ""); err != nil {
-		return v, err
-	}
-	if v.AutoReview, err = c.AutoReview(ctx, team); err != nil {
 		return v, err
 	}
 	if v.Plans, err = c.ListPlans(ctx, team, "", ""); err != nil {
