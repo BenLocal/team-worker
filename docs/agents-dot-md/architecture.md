@@ -93,7 +93,7 @@ team-worker board serve ──> internal/board (同一看板的独立进程，�
 - 任务阶段与交接：`tasks.tracking` JSON 保存 kind、父目标、接替任务及追加式阶段报告，随任务行一起快照。store 批量读取关联检查点与请示的当前状态，详情和看板不保存一份过时状态；交接在同一事务中取消旧检查点、释放旧锁并把未完成依赖转到接替任务，不产生 TaskCompleted 事件。命令与统计语义见 [任务阶段与交接](../task-progress.md)。
 - 单次检查点：`store` 保存任务关联、状态、截止时间和结果，状态变更与 inbox 通知在同一事务完成；daemon 启动时及每秒扫描到期记录，空扫描不触发 Hub。负责人必须显式接手和回报，通知消费不等于执行。任务改派或完成时取消未结束检查点；超时告警先到 Leader，再到 operator。检查点随团队快照保存和恢复。接口及交接行为见 [单次检查点](../checkpoints.md)。
 - 事件 hook：store 的写操作在同一个事务里调用 `s.emit`，把事件写进 `event_outbox`（只在有匹配的 `event_hooks` 时写，没有外键，团队删除时的 `TeamShutdown` 也能留下）。daemon 的 `HookRunner`（`internal/server/eventhooks.go`）在每次写入后被 `Hub` 唤醒，按顺序执行匹配的 shell hook，执行完再删除事件；删除不触发 `OnChange`，不会自己唤醒自己。新增事件类型：在 `model.EventTypes` 登记，在对应的 store 写操作里 `emit`。
-- 请示与 AI 自动审核：请示存在 `decision_requests`，创建和决定都在同一个事务里给 `operator` / 请示人投递消息。daemon 的 `AutoReviewer`（`internal/server/autoreview.go`）同样由 `Hub` 唤醒，从 `AutoReviewQueue` 取打开了 `teams.auto_review` 的团队里未审过的请示，先 `ClaimAutoReview` 标记已审（保证每条只审一次，重启也不重审），再运行审核命令（可替换的 `Review` 函数，测试用假的）；模型上报或失败只写 `auto_note`，请示保持 pending。
+- 请示：请示存在 `decision_requests`，创建和决定都在同一个事务里给 `operator` / 请示人投递消息，只能由人（操作员）决定。早先的 AI 自动审核已删除，`teams.auto_review*` 和 `decision_requests.auto_*` 列留在旧库里不再使用。
 
 ## 六、外部依赖与集成
 
