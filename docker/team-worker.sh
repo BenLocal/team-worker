@@ -22,7 +22,7 @@ Web 端口：TEAM_WORKER_WEB_PORT（默认 8080）；TEAM_WORKER_WEB_BIND（默�
 启动配置：TEAM_WORKER_PROVIDERS_FILE（宿主机 providers.yaml 路径）
 技能来源：TEAM_WORKER_SKILLS_FILE（宿主机 skills.yaml 路径）
 Instructions 配置：TEAM_WORKER_PROMPT_FILE（宿主机 prompt.yaml 路径）
-MCP 配置：TEAM_WORKER_MCP_FILE；插件列表：TEAM_WORKER_PLUGIN_FILE（宿主机 YAML 路径）
+MCP 配置：TEAM_WORKER_MCP_FILE；插件列表：TEAM_WORKER_PLUGIN_FILE；环境变量配置：TEAM_WORKER_ENV_CONFIG_FILE（宿主机 YAML 路径）
 容器内 Docker：TEAM_WORKER_DIND=1（需要 privileged，使用独立数据卷）
 代理：通过 TEAM_WORKER_ENV_FILE 传入 MIRROR_HTTP_PROXY 或 HTTP_PROXY、HTTPS_PROXY、NO_PROXY
 构建代理：build 时设置 HTTP_PROXY、HTTPS_PROXY（指向 127.0.0.1 时自动用 --network host）
@@ -105,9 +105,16 @@ case "$action" in
             [[ -f $config_file ]] || { echo "$config.yaml 文件不存在。" >&2; exit 1; }
             options+=(--mount "type=bind,source=$config_file,target=/etc/team-worker/$config.yaml,readonly")
         done
-        # Optional files: Magpie Library env/secret files and Git config.
-        for optional in env.yaml:/etc/team-worker/env.yaml \
-            gitconfig:/etc/gitconfig; do
+        # Optional files: Magpie Library env/secret files and Git config. A
+        # file named by TEAM_WORKER_ENV_CONFIG_FILE must exist.
+        if [[ -n ${TEAM_WORKER_ENV_CONFIG_FILE:-} ]]; then
+            env_config=$(realpath -- "$TEAM_WORKER_ENV_CONFIG_FILE")
+            [[ -f $env_config ]] || { echo 'env.yaml 文件不存在。' >&2; exit 1; }
+            options+=(--mount "type=bind,source=$env_config,target=/etc/team-worker/env.yaml,readonly")
+        elif [[ -f $CONFIG_DIR/env.yaml ]]; then
+            options+=(--mount "type=bind,source=$(realpath -- "$CONFIG_DIR/env.yaml"),target=/etc/team-worker/env.yaml,readonly")
+        fi
+        for optional in gitconfig:/etc/gitconfig; do
             if [[ -f $CONFIG_DIR/${optional%%:*} ]]; then
                 options+=(--mount "type=bind,source=$(realpath -- "$CONFIG_DIR/${optional%%:*}"),target=${optional#*:},readonly")
             fi

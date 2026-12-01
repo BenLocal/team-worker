@@ -136,22 +136,19 @@ func configureEnv(base, path string, out io.Writer) error {
 	if len(cfg.vars) == 0 && len(cfg.files) == 0 {
 		return nil
 	}
-	for _, f := range cfg.files {
-		if err := writeAtomic(f.path, []byte(f.content), 0o600); err != nil {
-			return fmt.Errorf("write %s: %w", f.path, err)
-		}
-	}
+	// Check the agents against Magpie before writing any secret file, so a
+	// rejected config leaves nothing behind.
+	var lib *Library
+	var view map[string]any
 	if len(cfg.vars) > 0 {
 		key, err := magpieWebKey()
 		if err != nil {
 			return err
 		}
-		lib, err := newLibrary(base, key)
-		if err != nil {
+		if lib, err = newLibrary(base, key); err != nil {
 			return err
 		}
-		view, err := lib.View("/api/library", nil)
-		if err != nil {
+		if view, err = lib.View("/api/library", nil); err != nil {
 			return err
 		}
 		known := supportedEnvAgents(view["envAgents"])
@@ -160,6 +157,13 @@ func configureEnv(base, path string, out io.Writer) error {
 				return fmt.Errorf("env.yaml names agent %q that Magpie Library env does not support", agent)
 			}
 		}
+	}
+	for _, f := range cfg.files {
+		if err := writeAtomic(f.path, []byte(f.content), 0o600); err != nil {
+			return fmt.Errorf("write %s: %w", f.path, err)
+		}
+	}
+	if len(cfg.vars) > 0 {
 		existing := agentIDs(view["env"], "name")
 		names := make([]string, 0, len(cfg.vars))
 		for name := range cfg.vars {

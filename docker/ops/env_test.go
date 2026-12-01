@@ -107,8 +107,12 @@ func TestEnvRejectsUnsupportedAgent(t *testing.T) {
 		"env": []
 	}`)
 	t.Setenv("MAGPIE_WEB_KEY", "test")
-	path := writeFile(t, t.TempDir(), "env.yaml", "agents: [other-agent]\nvars:\n  FOO: bar\n")
+	secretPath := filepath.Join(t.TempDir(), "git-credentials")
+	path := writeFile(t, t.TempDir(), "env.yaml", "agents: [other-agent]\nvars:\n  FOO: bar\nfiles:\n  - path: "+secretPath+"\n    content: secret\n")
 	if err := configureEnv(lib.server.URL, path, io.Discard); err == nil {
 		t.Fatal("expected error for unsupported agent")
+	}
+	if _, err := os.Stat(secretPath); !os.IsNotExist(err) {
+		t.Fatalf("a rejected env.yaml still wrote its secret file: %v", err)
 	}
 }

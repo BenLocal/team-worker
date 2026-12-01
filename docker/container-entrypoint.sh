@@ -33,9 +33,12 @@ MAGPIE_WEB_KEY=$(cat "$key_file")
 export MAGPIE_WEB_URL="${TEAM_WORKER_WEB_URL:-http://localhost:${TEAM_WORKER_WEB_PORT:-8080}}/magpie"
 pids=()
 watchdog_pid=
+desktop_pid=
 cleanup() {
     trap - EXIT
     if [[ -n $watchdog_pid ]]; then kill "$watchdog_pid" 2>/dev/null || true; fi
+    # Otherwise wait below blocks on the restart loop until the container is killed.
+    if [[ -n $desktop_pid ]]; then kill "$desktop_pid" 2>/dev/null || true; fi
     kill "${pids[@]}" 2>/dev/null || true
     wait || true
 }
@@ -50,7 +53,19 @@ if [[ ${TEAM_WORKER_DIND:-0} != 1 ]]; then
     # systemd mode runs team-worker-desktop.service instead. The desktop is
     # optional, so it stays out of the services that stop the container.
     if [[ ${TEAM_WORKER_DESKTOP:-0} == 1 ]]; then
-        (while true; do team-worker-desktop || true; sleep 3; done) &
+        # The loop stops its current desktop when it is told to stop.
+        (
+            child=
+            trap 'if [[ -n $child ]]; then kill "$child" 2>/dev/null; fi; exit 0' TERM
+            while true; do
+                team-worker-desktop &
+                child=$!
+                wait "$child" || true
+                child=
+                sleep 3
+            done
+        ) &
+        desktop_pid=$!
     fi
 fi
 ready=false
