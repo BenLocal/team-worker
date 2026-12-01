@@ -68,6 +68,7 @@ type Server struct {
 	// restoreMu keeps restores from resuming the same agent twice.
 	restoreMu         sync.Mutex
 	vikunjaSettingsMu sync.Mutex
+	instSync          instructionSync
 }
 
 // New wires the store's change notifications into a hub and registers
@@ -77,7 +78,8 @@ func New(s *store.Store, log *slog.Logger) *Server {
 		log = slog.New(slog.DiscardHandler)
 	}
 	srv := &Server{store: s, hub: NewHub(), mux: http.NewServeMux(), log: log, appServer: appserver.NewManager(), startedAt: time.Now(),
-		conduct: conductors{running: map[string]context.CancelFunc{}}}
+		conduct: conductors{running: map[string]context.CancelFunc{}}, instSync: newInstructionSync()}
+	srv.instSync.sync = srv.syncAgentInstructions
 	s.OnChange = srv.hub.Notify
 	srv.routes()
 	return srv
@@ -485,7 +487,7 @@ func (s *Server) setAgentPrompt(w http.ResponseWriter, r *http.Request) {
 	team, name, user := r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("user")
 	changed, err := s.store.SetAgentPrompt(r.Context(), team, name, user, in.Prompt)
 	if err == nil && changed {
-		go s.syncAgentInstructions(team, name, user)
+		s.queueAgentInstructions(team, name, user)
 	}
 	respond(w, map[string]bool{"changed": changed}, err)
 }
@@ -501,7 +503,7 @@ func (s *Server) setPrompt(w http.ResponseWriter, r *http.Request) {
 	changed, err := s.store.SetTeamPrompt(r.Context(), team, in.Prompt)
 	if changed {
 		s.log.Info("team instructions updated", "team", team, "chars", len(in.Prompt))
-		go s.syncTeamInstructions(team)
+		go s.queueTeamInstructions(team)
 	}
 	respond(w, map[string]bool{"changed": changed}, err)
 }

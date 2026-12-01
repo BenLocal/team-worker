@@ -84,6 +84,7 @@ func (s *Server) Close() {
 	c.mu.Unlock()
 	c.wg.Wait()
 	s.memory.reflectWG.Wait()
+	s.instSync.close()
 	if s.appServer != nil {
 		s.appServer.Close()
 	}

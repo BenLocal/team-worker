@@ -11,7 +11,6 @@ import (
 	"github.com/benlocal/team-worker/internal/agent"
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/proc"
-	"github.com/benlocal/team-worker/internal/runner"
 	"github.com/benlocal/team-worker/internal/store"
 	"github.com/benlocal/team-worker/internal/transcript"
 	"github.com/benlocal/team-worker/internal/usage"
@@ -169,50 +168,6 @@ func (s *Server) agentTranscript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, map[string]any{"team": team, "agent": name, "sessions": sessions, "messages": messages}, nil)
-}
-
-func (s *Server) syncAgentInstructions(team, name, user string) {
-	if s.appServer == nil {
-		return
-	}
-	key := team + "/" + name
-	if _, ok := s.appServer.Get(key); !ok {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	a, err := s.store.GetAgent(ctx, team, name)
-	if err != nil || a.Status != model.AgentRunning || a.Backend != model.BackendAppServer {
-		return
-	}
-	if user == "" {
-		user = s.memberUser(ctx, team, name)
-	}
-	instructions, err := runner.BuildMemberInstructions(ctx, LocalClient(s), team, name, user, a.Cwd)
-	if err != nil {
-		s.log.Warn("build updated instructions", "team", team, "agent", name, "err", err)
-		return
-	}
-	if err := s.appServer.UpdateInstructions(ctx, key, instructions); err != nil {
-		s.log.Warn("sync session instructions", "team", team, "agent", name, "err", err)
-	}
-}
-
-func (s *Server) syncTeamInstructions(team string) {
-	if s.appServer == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	agents, err := s.store.ListAgents(ctx, team)
-	if err != nil {
-		return
-	}
-	for _, a := range agents {
-		if a.Status == model.AgentRunning && a.Backend == model.BackendAppServer {
-			s.syncAgentInstructions(team, a.Name, s.memberUser(ctx, team, a.Name))
-		}
-	}
 }
 
 // syncCosts records the token totals of the team's agents' native sessions,

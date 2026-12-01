@@ -84,7 +84,7 @@ func (s *Server) memoryOperation(w http.ResponseWriter, r *http.Request) {
 		doc, err = files.Write(id, in.Path, in.Content, in.BaseHash, "api")
 		if err == nil {
 			out.Documents = []model.MemoryDocument{doc}
-			go s.syncAgentInstructions(id.Team, id.Name, id.User)
+			s.queueAgentInstructions(id.Team, id.Name, id.User)
 		}
 	case "history":
 		out.History, err = files.History(id, in.Path)
@@ -93,7 +93,7 @@ func (s *Server) memoryOperation(w http.ResponseWriter, r *http.Request) {
 		doc, err = files.Rollback(id, in.Path, in.Revision, in.BaseHash)
 		if err == nil {
 			out.Documents = []model.MemoryDocument{doc}
-			go s.syncAgentInstructions(id.Team, id.Name, id.User)
+			s.queueAgentInstructions(id.Team, id.Name, id.User)
 		}
 	case "prepare", "context":
 		if r.PathValue("action") == "context" && in.RunID != "" {
