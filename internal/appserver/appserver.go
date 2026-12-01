@@ -386,6 +386,8 @@ type Instance struct {
 	readers sync.WaitGroup
 	outputs []*os.File
 
+	// instMu serializes applyInstructions.
+	instMu              sync.Mutex
 	mu                  sync.Mutex
 	threadID            string
 	activeTurnID        string
@@ -536,21 +538,32 @@ func (i *Instance) UpdateInstructions(ctx context.Context, instructions string) 
 		i.mu.Unlock()
 		return nil
 	}
-	if i.activeTurnID != "" {
-		i.pendingInstructions = instructions
-		i.hasPendingInst = true
+	// The pending value is the newest wanted state; whoever applies next
+	// applies it, so an older update can never land after a newer one.
+	i.pendingInstructions = instructions
+	i.hasPendingInst = true
+	i.mu.Unlock()
+	return i.applyInstructions(ctx)
+}
+
+// applyInstructions applies the newest pending instructions to the thread.
+// Calls are serialized, and nothing is applied while a turn runs: the turn's
+// completion applies them instead.
+func (i *Instance) applyInstructions(ctx context.Context) error {
+	i.instMu.Lock()
+	defer i.instMu.Unlock()
+	i.mu.Lock()
+	threadID, instructions := i.threadID, i.pendingInstructions
+	if !i.hasPendingInst || threadID == "" || i.activeTurnID != "" {
 		i.mu.Unlock()
 		return nil
 	}
-	threadID := i.threadID
-	i.mu.Unlock()
-	if threadID == "" {
+	if instructions == i.instructions {
+		i.pendingInstructions, i.hasPendingInst = "", false
+		i.mu.Unlock()
 		return nil
 	}
-	return i.applyInstructions(ctx, threadID, instructions)
-}
-
-func (i *Instance) applyInstructions(ctx context.Context, threadID, instructions string) error {
+	i.mu.Unlock()
 	params := i.buildThreadParams(instructions)
 	params["threadId"] = threadID
 	params["excludeTurns"] = true
@@ -1505,11 +1518,7 @@ func (i *Instance) setTurnCompleted(turnID, status string) {
 	changed := i.activity != ActivityWaiting
 	i.activity = ActivityWaiting
 	threadID := i.threadID
-	var pendingInst string
 	applyPending := i.activeTurnID == "" && i.hasPendingInst && threadID != ""
-	if applyPending {
-		pendingInst = i.pendingInstructions
-	}
 	i.mu.Unlock()
 	if status != "" && status != "completed" {
 		i.appendOutput(fmt.Sprintf("\n[turn %s]\n", status))
@@ -1518,7 +1527,9 @@ func (i *Instance) setTurnCompleted(turnID, status string) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), rpcTimeout)
 			defer cancel()
-			_ = i.applyInstructions(ctx, threadID, pendingInst)
+			if err := i.applyInstructions(ctx); err != nil {
+				i.appendOutput(fmt.Sprintf("[app-server] %v\n", err))
+			}
 		}()
 	}
 	if changed {

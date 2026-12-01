@@ -163,3 +163,55 @@ func TestTruncateForLogKeepsWholeCharacters(t *testing.T) {
 		t.Fatal("truncated text is not valid UTF-8")
 	}
 }
+
+// TestInstructionsWaitForTheTurnAndNewestWins checks that updates during a
+// turn are not applied mid-turn, and that the newest one is applied after it.
+func TestInstructionsWaitForTheTurnAndNewestWins(t *testing.T) {
+	mock := writeMockCodex(t)
+	mgr := NewManager()
+	defer mgr.Close()
+	inst, err := mgr.Start(context.Background(), StartConfig{
+		Key: "demo/inst", RunID: "run-1", Command: []string{mock},
+		Cwd: t.TempDir(), Env: os.Environ(), SkipPermissions: true, DeveloperInstructions: "v0",
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := mgr.SendMessage(context.Background(), "demo/inst", "run-1", "stay-busy"); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+	waitFor(t, func() bool { return inst.Status().Activity == ActivityWorking })
+	for _, v := range []string{"v1", "v2"} {
+		if err := mgr.UpdateInstructions(context.Background(), "demo/inst", v); err != nil {
+			t.Fatalf("UpdateInstructions %s: %v", v, err)
+		}
+	}
+	if err := inst.applyInstructions(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	inst.mu.Lock()
+	during := inst.instructions
+	inst.mu.Unlock()
+	if during != "v0" {
+		t.Fatalf("instructions changed during the turn: %q", during)
+	}
+	if err := mgr.Interrupt(context.Background(), "demo/inst", "run-1"); err != nil {
+		t.Fatalf("Interrupt: %v", err)
+	}
+	waitFor(t, func() bool {
+		inst.mu.Lock()
+		defer inst.mu.Unlock()
+		return inst.instructions == "v2" && !inst.hasPendingInst
+	})
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not reached")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
