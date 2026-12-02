@@ -9,26 +9,37 @@ export function escapeHTML(str) {
     .replace(/"/g, "&quot;");
 }
 
+function applyEmphasis(text) {
+  // Bold + italic, bold, strikethrough, italic
+  return text
+    .replace(/\*\*\*([^*\n]+)\*\*\*/g, "<strong><em>$1</em></strong>")
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>");
+}
+
 function renderInline(raw) {
-  // Code spans and links become placeholders first, so the emphasis rules
-  // below never rewrite their contents (for example ** inside a URL).
+  // Strip NUL bytes first so user input can never forge placeholder tokens.
+  // Code spans and links become placeholders so emphasis never rewrites URLs
+  // or code contents.
   const tokens = [];
   const stash = (html) => `\x00T${tokens.push(html) - 1}\x00`;
-  let text = escapeHTML(raw).replace(/`([^`\n]+)`/g, (_, code) =>
+  let text = escapeHTML(raw).replaceAll("\x00", "").replace(/`([^`\n]+)`/g, (_, code) =>
     stash(`<code class="conv-inline-code">${code}</code>`));
 
   // Links: [label](https://...). A URL holding a code span is left as text.
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)\x00]+)\)/g, (_, label, url) =>
-    stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`));
-  // Bold + italic, bold, strikethrough, italic
-  text = text.replace(/\*\*\*([^*\n]+)\*\*\*/g, "<strong><em>$1</em></strong>");
-  text = text.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
-  text = text.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
-  text = text.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>");
+    stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${applyEmphasis(label)}</a>`));
+  text = applyEmphasis(text);
 
-  // A link label may hold a code span, so restore until none are left.
-  while (/\x00T\d+\x00/.test(text)) {
-    text = text.replace(/\x00T(\d+)\x00/g, (_, idx) => tokens[Number(idx)]);
+  // At most two nesting levels exist (link -> code span), so restore in two
+  // bounded passes and leave any unmatched token intact.
+  for (let pass = 0; pass < 2; pass++) {
+    if (!/\x00T\d+\x00/.test(text)) break;
+    text = text.replace(/\x00T(\d+)\x00/g, (match, idx) => {
+      const value = tokens[Number(idx)];
+      return value === undefined ? match : value;
+    });
   }
   return text;
 }

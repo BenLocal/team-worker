@@ -302,8 +302,9 @@ export class AgentTerminal {
         this.threadId = sessions[0].threadId;
         this.threadEl.textContent = `thread ${this.threadId.slice(0, 12)}`;
       }
-      // Items still streaming are not saved yet; keep them across the reload.
-      const streaming = [...this.itemNodes].filter(([, node]) => node.live);
+      // Items still streaming are not saved yet; keep them across the reload
+      // only while the agent is still live.
+      const streaming = this.state.live ? [...this.itemNodes].filter(([, node]) => node.live) : [];
       this.feed.replaceChildren();
       this.itemNodes.clear();
       this.seenMessages.clear();
@@ -365,7 +366,12 @@ export class AgentTerminal {
     const meta = parseMeta(msg.metadata);
     const ts = formatTime(msg.createdAt || msg.timestamp);
     if (msg.role === "user") {
-      this.feed.append(this.buildUserBubble(msg.content ?? msg.data ?? "", msg.kind, ts));
+      const el = this.buildUserBubble(msg.content ?? msg.data ?? "", msg.kind, ts);
+      if (msg.itemId) {
+        el.dataset.itemId = msg.itemId;
+        this.itemNodes.set(msg.itemId, { el, live: false });
+      }
+      this.feed.append(el);
     } else if (msg.role === "assistant") {
       const node = msg.kind === "reasoning"
         ? this.buildThinkingBlock(msg.content ?? msg.data ?? "", ts, false)
@@ -386,9 +392,19 @@ export class AgentTerminal {
       const label = msg.kind === "instructionsSync" ? "Session instructions updated"
         : msg.kind === "contextCompaction" ? "Context compacted"
         : (msg.content ?? msg.data ?? msg.kind ?? "System event");
-      this.feed.append(this.buildSystemDivider(label, ts));
+      const el = this.buildSystemDivider(label, ts);
+      if (msg.itemId) {
+        el.dataset.itemId = msg.itemId;
+        this.itemNodes.set(msg.itemId, { el, live: false });
+      }
+      this.feed.append(el);
     } else if (msg.role === "error") {
-      this.feed.append(this.buildErrorBanner(msg.content ?? msg.data ?? "", ts));
+      const el = this.buildErrorBanner(msg.content ?? msg.data ?? "", ts);
+      if (msg.itemId) {
+        el.dataset.itemId = msg.itemId;
+        this.itemNodes.set(msg.itemId, { el, live: false });
+      }
+      this.feed.append(el);
     } else {
       const node = this.buildToolCard(msg.kind || msg.role || "event", meta, msg.content ?? msg.data ?? "", false);
       if (msg.itemId) {
@@ -524,12 +540,27 @@ export class AgentTerminal {
     return el;
   }
 
+  settleLiveNodes() {
+    for (const node of this.itemNodes.values()) {
+      if (!node.live) continue;
+      node.live = false;
+      node.el?.classList.remove("streaming");
+      if (node.statusEl && node.statusEl.textContent === "running...") {
+        node.statusEl.textContent = "interrupted";
+      }
+    }
+  }
+
   handleStreamEvent(msg) {
     if (msg.type === "status") {
+      const prevThread = this.threadId;
       this.activity = msg.activity || "";
       if (msg.threadId) {
         this.threadId = msg.threadId;
         this.threadEl.textContent = `thread ${this.threadId.slice(0, 12)}`;
+      }
+      if (msg.alive === false || this.activity !== "working" || (msg.threadId && prevThread && msg.threadId !== prevThread)) {
+        this.settleLiveNodes();
       }
       this.stopBtn.hidden = !this.state.live || this.activity !== "working";
       const act = this.activity ? ` · ${this.activity}` : "";
@@ -685,12 +716,12 @@ export class AgentTerminal {
       this.buffered = [];
 
       ws.addEventListener("open", async () => {
-        if (this.disposed || gen !== this.generation) return;
+        if (this.disposed || gen !== this.generation || this.ws !== ws) return;
         this.retryDelay = 1000;
         const act = this.activity ? ` · ${this.activity}` : "";
         this.setStatus(`live${act}`, "connected");
         await this.loadTranscript();
-        if (this.disposed || gen !== this.generation) return;
+        if (this.disposed || gen !== this.generation || this.ws !== ws) return;
         const held = this.buffered || [];
         this.buffered = null;
         for (const msg of held) this.handleStreamEvent(msg);
@@ -711,6 +742,7 @@ export class AgentTerminal {
       ws.addEventListener("close", (event) => {
         if (this.disposed || gen !== this.generation) return;
         this.ws = null;
+        this.buffered = null;
         this.setStatus(event.reason || "disconnected", "disconnected");
         if (this.state.live) this.scheduleReconnect();
       });

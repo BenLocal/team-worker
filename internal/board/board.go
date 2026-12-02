@@ -121,9 +121,14 @@ func newHandler(c *client.Client, terminals http.Handler) http.Handler {
 	})
 	// Persisted structured conversation history from transcripts.db (bounded).
 	mux.HandleFunc("GET /api/teams/{team}/agents/{name}/transcript", func(w http.ResponseWriter, r *http.Request) {
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		if limit <= 0 {
-			limit = 60
+		limit := 60
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed <= 0 {
+				reply(w, nil, &client.APIError{Status: http.StatusBadRequest, Msg: "limit must be a positive integer"})
+				return
+			}
+			limit = parsed
 		}
 		// Same cap as the transcript store and the board's "Load more".
 		if limit > 1000 {
