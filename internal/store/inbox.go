@@ -197,14 +197,32 @@ func deliver(ctx context.Context, tx *sql.Tx, team, inbox string, msg model.Mess
 	return err
 }
 
+var errNoMessages = errors.New("no messages available")
+
 // Receive consumes up to limit messages from an agent's inbox, oldest first.
 // Claiming and deleting happen in one transaction, so a message is delivered once.
 func (s *Store) Receive(ctx context.Context, team, agent, user string, limit int) ([]model.Message, error) {
 	if limit <= 0 {
 		limit = 10
 	}
+	rdb := s.readDB()
+	if err := requireTeam(ctx, rdb, team); err != nil {
+		return nil, err
+	}
+	inbox, err := resolveInbox(ctx, rdb, team, agent, user)
+	if err != nil {
+		return nil, err
+	}
+	var hasMsg bool
+	if err := rdb.QueryRowContext(ctx,
+		"SELECT EXISTS(SELECT 1 FROM messages WHERE team = ? AND inbox = ?)", team, inbox).Scan(&hasMsg); err != nil {
+		return nil, err
+	}
+	if !hasMsg {
+		return []model.Message{}, nil
+	}
 	var msgs []model.Message
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err = s.write(ctx, func(tx *sql.Tx) error {
 		if err := requireTeam(ctx, tx, team); err != nil {
 			return err
 		}
@@ -221,8 +239,17 @@ func (s *Store) Receive(ctx context.Context, team, agent, user string, limit int
 			return err
 		}
 		msgs, err = scanMessages(rows)
-		return err
+		if err != nil {
+			return err
+		}
+		if len(msgs) == 0 {
+			return errNoMessages
+		}
+		return nil
 	})
+	if errors.Is(err, errNoMessages) {
+		return []model.Message{}, nil
+	}
 	return msgs, err
 }
 
@@ -234,14 +261,29 @@ func (s *Store) ReceiveWith(ctx context.Context, team, agent, user string, limit
 	if limit <= 0 {
 		limit = 10
 	}
+	rdb := s.readDB()
+	if err := requireTeam(ctx, rdb, team); err != nil {
+		return err
+	}
+	inbox, err := resolveInbox(ctx, rdb, team, agent, user)
+	if err != nil {
+		return err
+	}
+	var hasMsg bool
+	if err := rdb.QueryRowContext(ctx,
+		"SELECT EXISTS(SELECT 1 FROM messages WHERE team = ? AND inbox = ?)", team, inbox).Scan(&hasMsg); err != nil {
+		return err
+	}
+	if !hasMsg {
+		return nil
+	}
 	type claimed struct {
 		id              int64
 		body, createdAt string
 	}
-	var inbox string
 	var rows []claimed
 	var msgs []model.Message
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err = s.write(ctx, func(tx *sql.Tx) error {
 		if err := requireTeam(ctx, tx, team); err != nil {
 			return err
 		}
@@ -268,6 +310,9 @@ func (s *Store) ReceiveWith(ctx context.Context, team, agent, user string, limit
 		if err := result.Err(); err != nil {
 			return err
 		}
+		if len(rows) == 0 {
+			return errNoMessages
+		}
 		// Decoding inside the transaction rolls the claim back on bad data.
 		sort.Slice(rows, func(i, j int) bool { return rows[i].id < rows[j].id })
 		msgs = make([]model.Message, len(rows))
@@ -278,6 +323,9 @@ func (s *Store) ReceiveWith(ctx context.Context, team, agent, user string, limit
 		}
 		return nil
 	})
+	if errors.Is(err, errNoMessages) {
+		return nil
+	}
 	if err != nil || len(rows) == 0 {
 		return err
 	}

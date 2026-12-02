@@ -38,5 +38,7 @@ export DOCKER_HOST=unix:///var/run/docker.sock
 export container=docker
 mkdir -p /var/lib/docker
 rm -f /run/team-worker-dockerd.pid
+# The container runs its own board Nginx; disable the idle system nginx unit.
+rm -f /etc/systemd/system/multi-user.target.wants/nginx.service
 team-worker-ops systemd prepare "$@"
 exec /sbin/init --system --unit=multi-user.target --log-level=warning

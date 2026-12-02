@@ -116,3 +116,30 @@ func TestMetricsAndBodyLimit(t *testing.T) {
 		t.Fatalf("oversized body status = %d, want 413", status)
 	}
 }
+
+func TestEmptyReceiveWaitDoesNotSpinHubVersion(t *testing.T) {
+	ts, _ := newLoggedServer(t, slog.LevelWarn)
+	if status := call(t, ts, "POST", "/v1/teams", `{"name":"demo","leaderName":"lead"}`); status != http.StatusOK {
+		t.Fatalf("create team status = %d", status)
+	}
+	readHubVersion := func() float64 {
+		resp, err := ts.Client().Get(ts.URL + "/v1/metrics")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var m map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		return m["hubVersion"].(float64)
+	}
+	before := readHubVersion()
+	if status := call(t, ts, "POST", "/v1/teams/demo/inboxes/lead/receive?wait=150ms", ""); status != http.StatusOK {
+		t.Fatalf("receive wait status = %d", status)
+	}
+	after := readHubVersion()
+	if after != before {
+		t.Fatalf("empty inbox receive?wait spun hubVersion from %.0f to %.0f", before, after)
+	}
+}

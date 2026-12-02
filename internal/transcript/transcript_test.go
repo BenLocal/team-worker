@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -13,6 +14,11 @@ func TestStoreLifecycle(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	defer st.Close()
+	if info, err := os.Stat(path); err != nil {
+		t.Fatalf("Stat transcript db: %v", err)
+	} else if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("transcript db mode = %#o, want 0600", mode)
+	}
 
 	ctx := context.Background()
 	if err := st.UpsertSession(ctx, Session{

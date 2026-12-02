@@ -123,6 +123,7 @@ RUN systemctl enable docker.service magpie.service team-worker.service \
        team-worker-desktop.service team-worker-skills-update.timer \
     && systemctl mask getty.target console-getty.service systemd-udevd.service \
        systemd-udevd-control.socket systemd-udevd-kernel.socket systemd-logind.service \
+       nginx.service \
     && truncate -s 0 /etc/machine-id \
     && rm -f /var/lib/dbus/machine-id \
     && ln -s /etc/machine-id /var/lib/dbus/machine-id

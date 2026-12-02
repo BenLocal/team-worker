@@ -98,6 +98,10 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("init transcript schema: %w", err)
 	}
+	if err := os.Chmod(path, 0o600); err != nil && !os.IsNotExist(err) {
+		_ = db.Close()
+		return nil, fmt.Errorf("chmod transcript db: %w", err)
+	}
 	return &Store{db: db}, nil
 }
 
