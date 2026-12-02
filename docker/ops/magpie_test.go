@@ -96,6 +96,8 @@ func TestMagpieInstalledCodexUsesCodexModel(t *testing.T) {
 		want  [][]string
 	}{
 		{nil, nil},
+		{map[string]any{"effort": "medium"},
+			[][]string{{"codex", "effort", "medium"}}},
 		{map[string]any{"model": "relay/codex-model", "effort": "high"},
 			[][]string{{"codex", "relay/codex-model"}, {"codex", "effort", "high"}}},
 	} {

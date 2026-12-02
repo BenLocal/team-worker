@@ -107,11 +107,21 @@ docker-compose up -d"
 # The entrypoint starts Nginx only after the daemon resumed every agent,
 # which took about three minutes with 18 app-server agents.
 echo "waiting for the deployment to answer"
-for _ in $(seq 60); do
-    if team-worker --remote "$remote" config health >/dev/null 2>&1; then
+ready=false
+last_err=""
+for i in $(seq 60); do
+    if last_err=$(team-worker --remote "$remote" config health 2>&1); then
+        ready=true
         break
     fi
-    sleep 10
+    if [ "$i" -lt 60 ]; then
+        sleep 10
+    fi
 done
 ah --timeout 60s connect "$host" "docker inspect \$(cd '$dir' && docker-compose ps -q) --format 'image={{.Config.Image}} restarts={{.RestartCount}}'"
+if [ "$ready" != true ]; then
+    echo "error: deployment did not become healthy after 60 attempts; last health check output:" >&2
+    printf '%s\n' "$last_err" >&2
+    exit 1
+fi
 team-worker --remote "$remote" agent list "$team"

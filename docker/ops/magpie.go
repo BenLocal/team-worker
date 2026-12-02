@@ -338,14 +338,22 @@ func configureMagpie(path string, env map[string]string, magpie func(...string) 
 		}
 		fmt.Fprintf(os.Stderr, "configured Magpie group: %s\n", id)
 	}
-	// Codex keeps the model Magpie already gives it when codex.model is unset.
+	// Codex keeps the model Magpie already gives it when codex.model is unset,
+	// while still applying codex.effort if configured.
 	codexModel, _ := stringOr(c.codex, "model", "")
-	if _, err := exec.LookPath("codex"); err == nil && codexModel != "" {
-		if err := magpie("codex", codexModel); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: cannot set Codex's model to %s (%v); Codex keeps its current model\n", codexModel, err)
-		} else if effort, ok := c.codex["effort"].(string); ok {
-			if err := magpie("codex", "effort", effort); err != nil {
-				fmt.Fprintf(os.Stderr, "warning: cannot set Codex's effort to %s (%v)\n", effort, err)
+	if _, err := exec.LookPath("codex"); err == nil {
+		modelFailed := false
+		if codexModel != "" {
+			if err := magpie("codex", codexModel); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: cannot set Codex's model to %s (%v); Codex keeps its current model\n", codexModel, err)
+				modelFailed = true
+			}
+		}
+		if !modelFailed {
+			if effort, ok := c.codex["effort"].(string); ok {
+				if err := magpie("codex", "effort", effort); err != nil {
+					fmt.Fprintf(os.Stderr, "warning: cannot set Codex's effort to %s (%v)\n", effort, err)
+				}
 			}
 		}
 	}
