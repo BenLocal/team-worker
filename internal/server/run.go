@@ -39,7 +39,7 @@ func (s *Server) runEnv() runner.Env {
 	if bin == "" {
 		bin = workerBin()
 	}
-	return runner.Env{Client: LocalClient(s), AppServer: s.appServer, Transcripts: s.transcripts, DataDir: dataDir, WorkerBin: bin, LockPersonal: s.lockPersonal}
+	return runner.Env{Client: LocalClient(s), AppServer: s.appServer, Transcripts: s.transcripts, DataDir: dataDir, WorkerBin: bin, LockPersonal: s.lockPersonal, Go: s.startBackground}
 }
 
 // workerBin finds the team-worker CLI: next to this executable, then in PATH.

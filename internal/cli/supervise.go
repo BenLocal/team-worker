@@ -284,9 +284,15 @@ func (a *app) supervise(ctx context.Context, team, name, runID string, command [
 			Leader: config.IdentityFromEnv().IsLeader, WorkerBin: workerBinary(), StateDir: filepath.Join(config.DataDir(), "run")})
 		for _, file := range plan.Files {
 			if err := os.MkdirAll(filepath.Dir(file.Path), 0o700); err != nil {
+				if _, exitErr := c.AgentExitedRun(ctx, team, name, runID, -1); exitErr != nil {
+					return errors.Join(err, exitErr)
+				}
 				return err
 			}
 			if err := os.WriteFile(file.Path, file.Content, 0o600); err != nil {
+				if _, exitErr := c.AgentExitedRun(ctx, team, name, runID, -1); exitErr != nil {
+					return errors.Join(err, exitErr)
+				}
 				return err
 			}
 		}

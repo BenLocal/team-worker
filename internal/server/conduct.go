@@ -74,7 +74,23 @@ func (s *Server) stopConducting(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]bool{"stopped": ok}, nil)
 }
 
-// Close stops the harness conductors and background reflection workers and waits for them.
+// startBackground runs a daemon-owned goroutine tied to Server.Close.
+func (s *Server) startBackground(fn func(context.Context)) {
+	s.bgMu.Lock()
+	if s.bgCtx.Err() != nil {
+		s.bgMu.Unlock()
+		return
+	}
+	s.bgWG.Add(1)
+	s.bgMu.Unlock()
+	go func() {
+		defer s.bgWG.Done()
+		fn(s.bgCtx)
+	}()
+}
+
+// Close stops the harness conductors, background workers and app-server
+// instances and waits for them to finish.
 func (s *Server) Close() {
 	c := &s.conduct
 	c.mu.Lock()
@@ -82,12 +98,20 @@ func (s *Server) Close() {
 		cancel()
 	}
 	c.mu.Unlock()
-	c.wg.Wait()
-	s.memory.reflectWG.Wait()
-	s.instSync.close()
+	s.bgMu.Lock()
+	s.bgCancel()
+	s.bgMu.Unlock()
+	s.instSync.stop()
+	// Stop app-server instances before waiting on instruction syncs so a
+	// stuck process holding instMu is released promptly instead of blocking
+	// shutdown until rpcTimeout.
 	if s.appServer != nil {
 		s.appServer.Close()
 	}
+	c.wg.Wait()
+	s.memory.reflectWG.Wait()
+	s.bgWG.Wait()
+	s.instSync.wait()
 	if s.transcripts != nil {
 		_ = s.transcripts.Close()
 	}

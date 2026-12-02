@@ -42,7 +42,11 @@ type SpawnRequest struct {
 	RestartDelay    time.Duration `json:"restartDelay,omitempty"`
 	// QuickRestarts counts the keepalive restarts in a row whose previous run
 	// lasted under a minute; it is daemon-internal and never sent over the API.
-	QuickRestarts int      `json:"-"`
+	QuickRestarts int `json:"-"`
+	// PreviousRunID, when set, requires the agent's current run id to match
+	// before registering the new run; used by keepalive restarts to avoid
+	// racing with concurrent stop/replace actions.
+	PreviousRunID string   `json:"-"`
 	Team          string   `json:"team"`
 	Name          string   `json:"name"`
 	AgentID       string   `json:"agentId,omitempty"`
@@ -111,6 +115,8 @@ type ResumeRequest struct {
 	DryRun       bool           `json:"dryRun,omitempty"`
 	// QuickRestarts carries SpawnRequest.QuickRestarts across a keepalive restart.
 	QuickRestarts int `json:"-"`
+	// PreviousRunID carries SpawnRequest.PreviousRunID across a keepalive restart.
+	PreviousRunID string `json:"-"`
 }
 
 // RestoredAgent is one agent a restore tried to resume: Status is "resumed"

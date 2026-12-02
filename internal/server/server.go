@@ -69,6 +69,10 @@ type Server struct {
 	restoreMu         sync.Mutex
 	vikunjaSettingsMu sync.Mutex
 	instSync          instructionSync
+	bgMu              sync.Mutex
+	bgCtx             context.Context
+	bgCancel          context.CancelFunc
+	bgWG              sync.WaitGroup
 }
 
 // New wires the store's change notifications into a hub and registers
@@ -77,8 +81,10 @@ func New(s *store.Store, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	srv := &Server{store: s, hub: NewHub(), mux: http.NewServeMux(), log: log, appServer: appserver.NewManager(), startedAt: time.Now(),
-		conduct: conductors{running: map[string]context.CancelFunc{}}, instSync: newInstructionSync()}
+		conduct: conductors{running: map[string]context.CancelFunc{}}, instSync: newInstructionSync(),
+		bgCtx: bgCtx, bgCancel: bgCancel}
 	srv.instSync.sync = srv.syncAgentInstructions
 	s.OnChange = srv.hub.Notify
 	srv.routes()
@@ -503,7 +509,7 @@ func (s *Server) setPrompt(w http.ResponseWriter, r *http.Request) {
 	changed, err := s.store.SetTeamPrompt(r.Context(), team, in.Prompt)
 	if changed {
 		s.log.Info("team instructions updated", "team", team, "chars", len(in.Prompt))
-		go s.queueTeamInstructions(team)
+		s.queueTeamInstructions(team)
 	}
 	respond(w, map[string]bool{"changed": changed}, err)
 }

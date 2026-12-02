@@ -34,6 +34,9 @@ type Env struct {
 	DataDir      string
 	WorkerBin    string
 	LockPersonal func(model.MemoryIdentity) func()
+	// Go runs a daemon-owned background task with a context canceled on
+	// Server.Close; nil falls back to a plain goroutine.
+	Go func(func(context.Context))
 }
 
 // The request and result types are the API's, in model.
@@ -81,8 +84,11 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 		return Result{}, err
 	}
 	adapter := registry.For(req.Command)
-	if req.MaxRestarts < 0 || req.RestartDelay < 0 || req.RestartDelay > time.Minute {
+	if req.MaxRestarts < 0 || req.RestartDelay < 0 {
 		return Result{}, fmt.Errorf("restart limits must not be negative")
+	}
+	if req.RestartDelay > time.Minute {
+		return Result{}, fmt.Errorf("restart delay must be at most 1m")
 	}
 	if req.RestartDelay == 0 {
 		req.RestartDelay = time.Second
@@ -238,27 +244,33 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 		}
 		return proc.Stop(a)
 	}
-	if existing, err := c.GetAgent(ctx, req.Team, req.Name); err == nil && isRunning(existing) {
-		if !req.Replace {
-			return Result{}, fmt.Errorf(
-				"Agent '%s' is already running in team '%s'. Use --replace to stop it and spawn a new instance.",
-				req.Name, req.Team)
-		}
-		if _, err := c.RequestAgentStop(ctx, req.Team, req.Name, existing.RunID); err != nil {
-			return Result{}, err
-		}
-		if err := stopExisting(existing); err != nil {
-			return Result{}, fmt.Errorf("stop running agent '%s': %w", req.Name, err)
-		}
-		if _, err := c.AgentExitedRun(ctx, req.Team, req.Name, existing.RunID, 0); err != nil {
-			return Result{}, err
-		}
-	} else if err == nil {
-		if err := stopExisting(existing); err != nil {
-			return Result{}, err
-		}
-		if _, err := c.AgentExitedRun(ctx, req.Team, req.Name, existing.RunID, existing.ExitCode); err != nil {
-			return Result{}, err
+	if existing, err := c.GetAgent(ctx, req.Team, req.Name); err == nil {
+		if req.PreviousRunID != "" {
+			if existing.RunID != req.PreviousRunID || existing.StopRequested || isRunning(existing) {
+				return Result{}, fmt.Errorf("agent '%s' was stopped or replaced before keepalive restart", req.Name)
+			}
+		} else if isRunning(existing) {
+			if !req.Replace {
+				return Result{}, fmt.Errorf(
+					"Agent '%s' is already running in team '%s'. Use --replace to stop it and spawn a new instance.",
+					req.Name, req.Team)
+			}
+			if _, err := c.RequestAgentStop(ctx, req.Team, req.Name, existing.RunID); err != nil {
+				return Result{}, err
+			}
+			if err := stopExisting(existing); err != nil {
+				return Result{}, fmt.Errorf("stop running agent '%s': %w", req.Name, err)
+			}
+			if _, err := c.AgentExitedRun(ctx, req.Team, req.Name, existing.RunID, 0); err != nil {
+				return Result{}, err
+			}
+		} else {
+			if err := stopExisting(existing); err != nil {
+				return Result{}, err
+			}
+			if _, err := c.AgentExitedRun(ctx, req.Team, req.Name, existing.RunID, existing.ExitCode); err != nil {
+				return Result{}, err
+			}
 		}
 	} else if !client.IsNotFound(err) {
 		return Result{}, err
@@ -282,7 +294,7 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 		}
 	}
 
-	rec := model.Agent{Team: req.Team, Name: req.Name, AgentID: req.AgentID, RunID: req.RunID, Backend: req.Backend,
+	rec := model.Agent{Team: req.Team, Name: req.Name, AgentID: req.AgentID, RunID: req.RunID, PreviousRunID: req.PreviousRunID, Backend: req.Backend,
 		Command: req.Command, Cwd: cwd, Nudge: req.Backend == model.BackendAppServer}
 	if _, err := c.RegisterAgent(ctx, rec); err != nil {
 		return Result{}, err
@@ -347,7 +359,7 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 		startedAt := time.Now()
 		teamName, agentName, runID, userName := req.Team, req.Name, req.RunID, req.User
 		restart := keepAliveRestart{
-			team: teamName, name: agentName, user: userName, startedAt: startedAt,
+			team: teamName, name: agentName, user: userName, runID: runID, startedAt: startedAt,
 			maxRestarts: req.MaxRestarts, delay: req.RestartDelay,
 			quickRestarts: req.QuickRestarts, envLayers: req.EnvLayers,
 		}
@@ -394,7 +406,11 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 					slog.Default().Warn("record app-server exit", "team", teamName, "agent", agentName, "err", err)
 				}
 				if keepAlive {
-					go restartAppServerAgent(e, restart)
+					if e.Go != nil {
+						e.Go(func(shutdownCtx context.Context) { restartAppServerAgent(shutdownCtx, e, restart) })
+					} else {
+						go restartAppServerAgent(context.Background(), e, restart)
+					}
 				}
 			},
 		})
@@ -439,8 +455,8 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 // keepAliveRestart is what a keepalive app-server agent needs to be resumed
 // after an unexpected exit.
 type keepAliveRestart struct {
-	team, name, user string
-	startedAt        time.Time
+	team, name, user, runID string
+	startedAt               time.Time
 	// maxRestarts limits restarts without a run lasting a minute.
 	maxRestarts int
 	delay       time.Duration
@@ -476,7 +492,7 @@ func (r keepAliveRestart) next(ran time.Duration) (quick int, delay time.Duratio
 // app-server agent unless it was stopped or already replaced. It gives up
 // once maxRestarts restarts happened without any run lasting a minute; the
 // backoff doubles with each of those restarts.
-func restartAppServerAgent(e Env, r keepAliveRestart) {
+func restartAppServerAgent(shutdownCtx context.Context, e Env, r keepAliveRestart) {
 	log := slog.Default().With("team", r.team, "agent", r.name)
 	quick, delay, ok := r.next(time.Since(r.startedAt))
 	if !ok {
@@ -485,16 +501,20 @@ func restartAppServerAgent(e Env, r keepAliveRestart) {
 	}
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
-	<-timer.C
+	select {
+	case <-shutdownCtx.Done():
+		return
+	case <-timer.C:
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(shutdownCtx, 45*time.Second)
 	defer cancel()
 	cur, err := e.Client.GetAgent(ctx, r.team, r.name)
 	if err != nil {
 		log.Warn("keepalive restart: look up agent", "err", err)
 		return
 	}
-	if cur.StopRequested || isRunning(cur) {
+	if cur.RunID != r.runID || cur.StopRequested || isRunning(cur) {
 		return
 	}
 	if _, err := Resume(ctx, e, ResumeRequest{
@@ -502,7 +522,7 @@ func restartAppServerAgent(e Env, r keepAliveRestart) {
 		Name:          r.name,
 		User:          r.user,
 		EnvLayers:     r.envLayers,
-		Replace:       true,
+		PreviousRunID: r.runID,
 		QuickRestarts: quick + 1,
 	}); err != nil {
 		log.Warn("keepalive restart failed", "err", err)

@@ -55,7 +55,9 @@ func NewNudger(st *store.Store, mgr *appserver.Manager, log *slog.Logger) *Nudge
 			if mgr == nil {
 				return fmt.Errorf("app-server manager is not configured")
 			}
-			return mgr.SendMessage(ctx, a.Team+"/"+a.Name, a.RunID, text)
+			sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			return mgr.SendMessage(sendCtx, a.Team+"/"+a.Name, a.RunID, text)
 		},
 		Now:         time.Now,
 		StallAfter:  10 * time.Minute,
@@ -175,7 +177,10 @@ func (n *Nudger) checkStall(ctx context.Context, a model.Agent, st *nudgeState, 
 		text := fmt.Sprintf("Your open execution task(s) in team %s need follow-up: %s. Continue them; if you are waiting "+
 			"on someone or a future event, record `task progress --state waiting --reason ... --next-action ...` with its registered checkpoint or request; otherwise report the current stage and continue authorized work. Tell the leader with "+
 			"`team-worker inbox send %s %s \"...\"`.", a.Team, taskList, a.Team, leader.Name)
-		if err := n.Send(ctx, a, text); err != nil {
+		n.mu.Unlock()
+		err := n.Send(ctx, a, text)
+		n.mu.Lock()
+		if err != nil {
 			n.Log.Warn("stall reminder failed", "team", a.Team, "agent", a.Name, "err", err)
 			return
 		}
@@ -253,7 +258,10 @@ func (n *Nudger) checkCoordination(ctx context.Context, a model.Agent, st *nudge
 	}
 	if st.stallNudges == 0 {
 		text := fmt.Sprintf("Idle coordination review for team %s: %s. For each waiting scope, inspect the remaining deliverables and evidence, split out independent authorized work, then use `team-worker task review-wait` with the current wait version and review evidence only if the remaining work truly needs the trigger. Merely filling in waiting fields does not complete this review. Check whether authorized independent work can proceed. Before ending the turn, record each open task's stage or waiting reason, next action and registered checkpoint/request with `team-worker task progress`. Respect scheduled windows; do not run future observations early. Members with completed batches may remain on standby.", a.Team, strings.Join(issues, "; "))
-		if err := n.Send(ctx, a, text); err != nil {
+		n.mu.Unlock()
+		err := n.Send(ctx, a, text)
+		n.mu.Lock()
+		if err != nil {
 			n.Log.Warn("coordination reminder failed", "team", a.Team, "err", err)
 			return
 		}

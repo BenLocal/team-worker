@@ -129,8 +129,14 @@ func (d *Deliverer) watch(ctx context.Context, a model.Agent) {
 	last := map[string]time.Time{}
 	for {
 		// Taken before reading the inbox, so a message sent meanwhile wakes us.
-		changed, _ := d.Hub.Changed()
+		var changed <-chan struct{}
+		if d.Hub != nil {
+			changed, _ = d.Hub.Changed()
+		}
 		retry := d.deliver(ctx, a, last)
+		if d.Hub == nil && retry == 0 {
+			retry = DeliverInterval
+		}
 		var timer *time.Timer
 		var due <-chan time.Time
 		if retry > 0 {
