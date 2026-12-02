@@ -252,6 +252,7 @@ func (t *terminals) relay(parent context.Context, conn *websocket.Conn, key stri
 		Type:     "status",
 		Alive:    &alive,
 		Activity: status.Activity,
+		Action:   status.Action,
 		ThreadID: status.ThreadID,
 	}); err != nil {
 		conn.CloseNow()

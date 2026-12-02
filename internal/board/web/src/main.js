@@ -71,15 +71,20 @@ function duration(secs) {
 }
 function agentState(m) {
   const a = m.agent;
-  if (!a) return ["", "not started"];
-  if (a.status === "exited") return ["dead", "exited"];
-  // Hooks report what a running agent does; without them only liveness is known.
-  if (a.alive === true && a.activity === "blocked") return ["attention", "asking the user"];
-  if (a.alive === true && a.activity === "waiting") return ["alive", "waiting for messages"];
-  if (a.alive === true && a.activity === "working") return ["alive", "working"];
-  if (a.alive === true) return ["alive", "online; activity unknown"];
-  if (a.alive === false) return ["dead", "stopped"];
-  return ["", "unknown"];
+  if (!a) return ["", "not started", ""];
+  if (a.status === "exited") return ["dead", "exited", "offline"];
+  // App-server instances report live activity and current action directly.
+  if (a.alive === true && a.activity === "blocked") return ["attention", "asking the user", "blocked"];
+  if (a.alive === true && a.activity === "working") {
+    return ["working", a.action ? `working · ${a.action}` : "working", "working"];
+  }
+  if (a.alive === true && a.activity === "waiting") return ["alive", "waiting for messages", "idle"];
+  if (a.alive === true) return ["alive", "online", "online"];
+  if (a.alive === false) return ["dead", "stopped", "offline"];
+  return ["", "unknown", ""];
+}
+function isAgentOnline(m) {
+  return ["working", "alive", "attention", "remote"].includes(agentState(m)[0]);
 }
 // changed reports whether a region's inputs differ from its last render.
 function changed(region, value) {
@@ -288,18 +293,20 @@ function memberRows(t, b) {
   const members = b.members;
   const limit = rail.shown[t.name] || MEMBER_PAGE;
   const rows = members.slice(0, limit).map((m) => {
-    const [cls, label] = agentState(m);
+    const [cls, label, badge] = agentState(m);
     const leader = m.agentId === b.team.leadAgentId;
     const at = memberActivity(b, m.name);
     const when = at ? "Last message " + new Date(at).toLocaleString() : "";
-    // One line per member, as the sub-rows under Magpie's open page: the
-    // state as a dot, unread messages or the last activity at the end.
+    const showBadge = badge && badge !== "idle" && badge !== "online";
+    // One line per member: live state dot, name, active/offline badge, and
+    // unread messages or last activity at the end.
     return el("li", { class: "person-row" },
       el("button", { type: "button", class: "person", onclick: () => showTerminal(t.name, m.name),
         title: [`${m.name}: ${leader ? "leader, " : ""}${label}`, workLabel(m), activityLabel(m), protocolLabel(m), m.agent ? "Open session" : "", when].filter(Boolean).join("\n") },
         el("span", { class: "dot " + cls, "aria-hidden": "true" }),
         el("span", { class: "pname" }, m.name),
         leader && m.name !== "leader" ? el("span", { class: "lead" }, "leader") : null,
+        showBadge ? el("span", { class: "agent-state " + cls }, badge) : null,
         m.inboxCount ? el("em", { class: "up", title: `${m.inboxCount} unread messages` }, String(m.inboxCount))
           : el("em", {}, ago(at))),
       el("button", { type: "button", class: "row-more menu-trigger", "aria-label": `${m.name} actions`, "aria-haspopup": "menu",
@@ -333,7 +340,7 @@ function teamRow({ t, b, at }) {
   // As in Magpie's sidebar, only the open team shows its members, under it;
   // clicking the open team folds or unfolds them.
   const open = current && !rail.folded.has(t.name);
-  const running = members.filter((m) => ["alive", "attention", "remote"].includes(agentState(m)[0])).length;
+  const running = members.filter(isAgentOnline).length;
   const pinned = rail.pins.has(t.name);
   const tone = teamTone(s);
   const fold = () => { rail.folded.has(t.name) ? rail.folded.delete(t.name) : rail.folded.add(t.name); delete rail.shown[t.name]; saveRail(); renderRail(); };
@@ -469,12 +476,24 @@ function renderHead(board) {
 function renderStats(board) {
   const s = board.taskSummary;
   const members = board.members;
-  const running = members.filter((m) => ["alive", "attention", "remote"].includes(agentState(m)[0])).length;
+  let running = 0, working = 0, waiting = 0, blocked = 0;
+  for (const m of members) {
+    const [cls] = agentState(m);
+    if (cls === "working") { running++; working++; }
+    else if (cls === "attention") { running++; blocked++; }
+    else if (cls === "alive" || cls === "remote") { running++; waiting++; }
+  }
   const unread = members.reduce((n, m) => n + (m.inboxCount || 0), 0);
   const ov = state.oversight[state.team];
-  if (!changed("stats", [s, running, members.length, unread, ov && [ov.budget, ov.cost]])) return;
+  if (!changed("stats", [s, running, working, waiting, blocked, members.length, unread, ov && [ov.budget, ov.cost]])) return;
   const total = executionTotal(s);
   const pct = total ? Math.round((s.completed / total) * 100) : 0;
+  const agentParts = [];
+  if (working) agentParts.push(`${working} working`);
+  if (blocked) agentParts.push(`${blocked} blocked`);
+  if (waiting) agentParts.push(`${waiting} waiting`);
+  if (running < members.length) agentParts.push(`${members.length - running} offline`);
+  const agentNote = agentParts.join(" · ") || "no agents";
   const stat = (tone, label, value, note, extra) => el("div", { class: "stat" + (tone ? " " + tone : ""), role: "listitem" },
     el("div", { class: "stat-label" }, label), el("div", { class: "stat-value" }, value),
     note ? el("div", { class: "stat-note" }, note) : null, extra || null);
@@ -486,7 +505,7 @@ function renderStats(board) {
     stat("", "Pending", String(s.pending), s.pending ? "ready to pick up" : "queue is empty"),
     stat("", "Time per task", s.avg_duration_seconds ? duration(s.avg_duration_seconds) : "–",
       s.timed_completed ? `average of ${s.timed_completed} timed` : "no finished timings"),
-    stat(running ? "done" : "", "Agents online", `${running}/${members.length}`, running === members.length ? "all running" : `${members.length - running} not running`),
+    stat(blocked ? "blocked" : working ? "progress" : running ? "done" : "", "Agents online", `${running}/${members.length}`, agentNote),
     stat(unread ? "blocked" : "", "Unread", String(unread), unread ? "messages waiting in inboxes" : "inboxes are clear"),
     // replaceChildren would print a null as text; spend waits for oversight.
     ...(ov ? [spendStat(stat, ov)] : []));
@@ -1155,18 +1174,20 @@ function renderTerminals(board) {
 }
 function renderTermBar(board, current) {
   const single = state.termLayout === "single";
-  if (!changed("term-bar", [single, current, board.members.map((m) => [m.name, agentState(m)[0], m.inboxCount])])) return;
+  if (!changed("term-bar", [single, current, board.members.map((m) => [m.name, agentState(m), m.inboxCount])])) return;
   const layout = el("div", { class: "views term-layout", role: "tablist", "aria-label": "Session layout" },
     [["single", "Single"], ["grid", "All"]].map(([v, label]) => el("button", { type: "button", role: "tab",
       "aria-selected": String(state.termLayout === v), onclick: () => setTermLayout(v) }, label)));
   const lead = board.team.leadAgentId;
   $("term-bar").replaceChildren(single
     ? el("div", { class: "term-tabs", role: "tablist", "aria-label": "Members" }, board.members.map((m) => {
-      const [cls, label] = agentState(m);
+      const [cls, label, badge] = agentState(m);
+      const showBadge = badge === "working" || badge === "blocked";
       return el("button", { type: "button", role: "tab", "aria-selected": String(m.name === current),
         title: `${m.name}: ${label}`, onclick: () => showTerminal(state.team, m.name) },
       el("span", { class: "dot " + cls, "aria-hidden": "true" }), el("span", {}, m.name),
       m.agentId === lead && m.name !== "leader" ? el("span", { class: "lead" }, "leader") : null,
+      showBadge ? el("span", { class: "agent-state " + cls }, badge) : null,
       m.inboxCount ? el("em", { title: `${m.inboxCount} unread messages` }, String(m.inboxCount)) : null);
     }))
     : el("p", { class: "intro" }, "Live Codex conversations with bounded history from transcripts.db. Tool calls collapse automatically; type below to message an agent or click Stop to interrupt."),

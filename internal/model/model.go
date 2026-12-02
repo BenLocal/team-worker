@@ -240,6 +240,9 @@ type Agent struct {
 	// and ActivityAt when; empty when no hook has reported.
 	Activity   AgentActivity `json:"activity,omitempty"`
 	ActivityAt string        `json:"activityAt,omitempty"`
+	// Action is a short live description of what a working app-server agent
+	// is doing right now (e.g. "thinking", "running: go test", "replying").
+	Action string `json:"action,omitempty"`
 	// Alive is filled in by the daemon from a live process probe.
 	Alive *bool `json:"alive,omitempty"`
 }

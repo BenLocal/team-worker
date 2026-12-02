@@ -56,6 +56,7 @@ type Event struct {
 	ItemID    string         `json:"itemId,omitempty"`
 	Metadata  map[string]any `json:"metadata,omitempty"`
 	Activity  string         `json:"activity,omitempty"` // working, waiting, blocked
+	Action    string         `json:"action,omitempty"`
 	Alive     *bool          `json:"alive,omitempty"`
 	ThreadID  string         `json:"threadId,omitempty"`
 	Timestamp string         `json:"timestamp,omitempty"`
@@ -65,6 +66,7 @@ type Event struct {
 type StatusSnapshot struct {
 	Alive    bool   `json:"alive"`
 	Activity string `json:"activity"`
+	Action   string `json:"action,omitempty"`
 	ThreadID string `json:"threadId"`
 	PID      int    `json:"pid"`
 }
@@ -395,6 +397,7 @@ type Instance struct {
 	activeTurnID        string
 	completedTurns      map[string]struct{}
 	activity            string
+	action              string
 	instructions        string
 	pendingInstructions string
 	hasPendingInst      bool
@@ -441,6 +444,7 @@ func (i *Instance) Status() StatusSnapshot {
 	return StatusSnapshot{
 		Alive:    !i.exited.Load(),
 		Activity: i.activity,
+		Action:   i.action,
 		ThreadID: i.threadID,
 		PID:      i.pid,
 	}
@@ -756,6 +760,7 @@ func (i *Instance) Subscribe() (string, StatusSnapshot, <-chan Event, func()) {
 	status := StatusSnapshot{
 		Alive:    !i.exited.Load(),
 		Activity: i.activity,
+		Action:   i.action,
 		ThreadID: i.threadID,
 		PID:      i.pid,
 	}
@@ -1128,6 +1133,9 @@ func (i *Instance) handleNotification(msg rpcMessage) {
 			} `json:"item"`
 		}
 		if json.Unmarshal(msg.Params, &p) == nil {
+			if action := describeItemAction(p.Item.Type, p.Item.Command, p.Item.Tool); action != "" {
+				i.setAction(action)
+			}
 			switch p.Item.Type {
 			case "commandExecution":
 				meta := map[string]any{"command": p.Item.Command}
@@ -1517,8 +1525,9 @@ func (i *Instance) setTurnCompleted(turnID, status string) {
 		clear(i.itemText)
 		clear(i.itemMeta)
 	}
-	changed := i.activity != ActivityWaiting
+	changed := i.activity != ActivityWaiting || i.action != ""
 	i.activity = ActivityWaiting
+	i.action = ""
 	threadID := i.threadID
 	applyPending := i.activeTurnID == "" && i.hasPendingInst && threadID != ""
 	i.mu.Unlock()
@@ -1614,10 +1623,65 @@ func marshalMeta(m map[string]any) string {
 	return string(raw)
 }
 
+func describeItemAction(itemType, command, tool string) string {
+	switch itemType {
+	case "commandExecution":
+		cmd := strings.Join(strings.Fields(command), " ")
+		if cmd == "" {
+			return "running command"
+		}
+		return "running: " + truncateForLog(cmd, 48)
+	case "mcpToolCall":
+		if tool != "" {
+			return "tool: " + truncateForLog(tool, 40)
+		}
+		return "tool call"
+	case "fileChange":
+		return "editing files"
+	case "agentMessage":
+		return "replying"
+	case "reasoning":
+		return "thinking"
+	case "plan":
+		return "planning"
+	case "webSearch":
+		return "web search"
+	case "dynamicToolCall", "collabAgentToolCall", "subAgentActivity":
+		if tool != "" {
+			return "tool: " + truncateForLog(tool, 40)
+		}
+		return itemType
+	default:
+		return ""
+	}
+}
+
+func (i *Instance) setAction(action string) {
+	i.mu.Lock()
+	if i.action == action {
+		i.mu.Unlock()
+		return
+	}
+	i.action = action
+	activity := i.activity
+	threadID := i.threadID
+	i.mu.Unlock()
+	alive := !i.exited.Load()
+	i.broadcast(Event{
+		Type:      "status",
+		Activity:  activity,
+		Action:    action,
+		Alive:     &alive,
+		ThreadID:  threadID,
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
 func (i *Instance) setActivity(activity string) {
 	i.mu.Lock()
 	changed := i.activity != activity
 	i.activity = activity
+	action := i.action
 	threadID := i.threadID
 	i.mu.Unlock()
 	if changed {
@@ -1625,6 +1689,7 @@ func (i *Instance) setActivity(activity string) {
 		i.broadcast(Event{
 			Type:      "status",
 			Activity:  activity,
+			Action:    action,
 			Alive:     &alive,
 			ThreadID:  threadID,
 			Timestamp: time.Now().UTC().Format(time.RFC3339),

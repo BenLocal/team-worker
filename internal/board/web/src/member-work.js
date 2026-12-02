@@ -8,7 +8,8 @@ export function workLabel(member) {
 export function activityLabel(member) {
   const a = member.agent;
   if (!a || a.status === "exited" || a.alive === false) return "Process offline";
-  return (a.alive === true ? "Process online" : "Process status unknown") + " · " + (a.activity ? "Last activity: " + a.activity : "Activity unknown") + (a.activityAt ? " at " + new Date(a.activityAt).toLocaleString() : "");
+  const act = a.activity ? (a.action ? `${a.activity} (${a.action})` : a.activity) : "activity unknown";
+  return (a.alive === true ? "Process online" : "Process status unknown") + " · " + act + (a.activityAt ? " · " + new Date(a.activityAt).toLocaleString() : "");
 }
 export function protocolLabel(member) {
   const p = member.agent?.protocol;

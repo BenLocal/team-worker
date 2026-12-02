@@ -514,10 +514,23 @@ func (s *Server) setPrompt(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]bool{"changed": changed}, err)
 }
 
-// withAlive fills Alive from a live probe for agents recorded as running.
+// withAlive fills Alive (and for app-server instances, live Activity and
+// Action) from a live probe for agents recorded as running.
 func (s *Server) withAlive(a model.Agent) model.Agent {
 	alive := false
 	if a.Status == model.AgentRunning {
+		if a.Backend == model.BackendAppServer && s.appServer != nil {
+			if inst, ok := s.appServer.Get(a.Team + "/" + a.Name); ok && (a.RunID == "" || inst.RunID() == a.RunID) {
+				snap := inst.Status()
+				alive = snap.Alive
+				if snap.Activity != "" {
+					a.Activity = model.AgentActivity(snap.Activity)
+				}
+				a.Action = snap.Action
+				a.Alive = &alive
+				return a
+			}
+		}
 		var known bool
 		if alive, known = s.store.Probe(a); !known {
 			return a

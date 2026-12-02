@@ -111,6 +111,7 @@ export class AgentTerminal {
     this.retryTimer = null;
     this.pollTimer = null;
     this.activity = member.agent?.activity || "";
+    this.action = member.agent?.action || "";
     this.threadId = "";
     this.itemNodes = new Map(); // itemId -> { el, bodyEl, content, kind, meta, stateEl, live }
     // Keys of rendered messages without an item id, to skip a replayed duplicate.
@@ -257,10 +258,9 @@ export class AgentTerminal {
     this.state = describe(member);
     const a = member.agent;
     if (a?.activity) this.activity = a.activity;
+    this.action = a?.action || "";
 
-    const dot = this.element.querySelector(".dot");
-    dot.className = "dot " + (!a ? "idle" : a.status === "exited" || a.alive === false ? "dead"
-      : a.activity === "blocked" ? "blocked" : a.activity === "working" ? "busy" : "live");
+    this.syncIndicator(a);
     this.element.querySelector(".term-role").textContent =
       (member.leader ? "leader · " : "") + (member.agentType || "member");
     this.element.querySelector(".term-work").textContent = workLabel(member);
@@ -280,6 +280,21 @@ export class AgentTerminal {
       this.setStatus(this.state.reason || "offline", "disconnected");
       if (this.state.log) this.startPoll();
     }
+  }
+
+  liveStatusText() {
+    if (!this.activity) return "live";
+    if (this.activity === "working" && this.action) return `working · ${this.action}`;
+    return `live · ${this.activity}`;
+  }
+
+  syncIndicator(a, aliveOverride) {
+    const dot = this.element.querySelector(".dot");
+    if (!dot) return;
+    const isAlive = aliveOverride !== undefined ? aliveOverride : (a && a.status !== "exited" && a.alive !== false);
+    const act = this.activity || a?.activity || "";
+    dot.className = "dot " + (!a && aliveOverride === undefined ? "idle" : !isAlive ? "dead"
+      : act === "blocked" ? "blocked" : act === "working" ? "working" : "live");
   }
 
   setStatus(text, state) {
@@ -555,6 +570,7 @@ export class AgentTerminal {
     if (msg.type === "status") {
       const prevThread = this.threadId;
       this.activity = msg.activity || "";
+      this.action = msg.action || "";
       if (msg.threadId) {
         this.threadId = msg.threadId;
         this.threadEl.textContent = `thread ${this.threadId.slice(0, 12)}`;
@@ -562,9 +578,9 @@ export class AgentTerminal {
       if (msg.alive === false || this.activity !== "working" || (msg.threadId && prevThread && msg.threadId !== prevThread)) {
         this.settleLiveNodes();
       }
+      this.syncIndicator(this.member.agent, msg.alive !== false);
       this.stopBtn.hidden = !this.state.live || this.activity !== "working";
-      const act = this.activity ? ` · ${this.activity}` : "";
-      this.setStatus(msg.alive === false ? "offline" : `live${act}`, msg.alive === false ? "disconnected" : "connected");
+      this.setStatus(msg.alive === false ? "offline" : this.liveStatusText(), msg.alive === false ? "disconnected" : "connected");
       return;
     }
     if (msg.type === "error") {
@@ -718,8 +734,7 @@ export class AgentTerminal {
       ws.addEventListener("open", async () => {
         if (this.disposed || gen !== this.generation || this.ws !== ws) return;
         this.retryDelay = 1000;
-        const act = this.activity ? ` · ${this.activity}` : "";
-        this.setStatus(`live${act}`, "connected");
+        this.setStatus(this.liveStatusText(), "connected");
         await this.loadTranscript();
         if (this.disposed || gen !== this.generation || this.ws !== ws) return;
         const held = this.buffered || [];

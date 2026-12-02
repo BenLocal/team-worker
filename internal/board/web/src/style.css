@@ -60,7 +60,19 @@ button, input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .muted { color: var(--muted); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
-.dot.alive { background: var(--green); } .dot.dead { background: var(--red); }
+.dot.alive, .dot.live { background: var(--green); }
+.dot.working, .dot.busy { background: var(--accent); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); animation: dot-pulse 1.8s ease-out infinite; }
+.dot.attention, .dot.blocked { background: var(--blocked); }
+.dot.dead { background: var(--red); }
+@keyframes dot-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+  70% { box-shadow: 0 0 0 5px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.agent-state { flex: none; font-size: 10.5px; line-height: 1; padding: 2px 5px; border-radius: 4px; font-weight: 500; letter-spacing: .01em; }
+.agent-state.working { color: var(--accent); background: var(--accent-soft); }
+.agent-state.attention { color: var(--blocked); background: color-mix(in srgb, var(--blocked) 14%, transparent); }
+.agent-state.dead { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
 .quiet-btn { border: 1px solid var(--line); background: var(--card); border-radius: 7px; padding: 4px 12px; cursor: pointer; color: var(--ctl-fg); }
 .quiet-btn:hover { color: var(--fg); background: var(--pill); }
 

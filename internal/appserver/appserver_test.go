@@ -364,3 +364,39 @@ func TestTranscriptPersistenceAndInstructionsSync(t *testing.T) {
 		t.Fatalf("missing expected transcript records: user=%v reasoning=%v tool=%v assistant=%v sync=%v (msgs=%+v)", hasUser, hasReasoning, hasTool, hasAssistant, hasSync, msgs)
 	}
 }
+
+func TestDescribeItemActionAndClearOnTurnComplete(t *testing.T) {
+	if got := describeItemAction("commandExecution", "git   status\n--short", ""); got != "running: git status --short" {
+		t.Fatalf("commandExecution action = %q", got)
+	}
+	if got := describeItemAction("mcpToolCall", "", "memory_search"); got != "tool: memory_search" {
+		t.Fatalf("mcpToolCall action = %q", got)
+	}
+	if got := describeItemAction("reasoning", "", ""); got != "thinking" {
+		t.Fatalf("reasoning action = %q", got)
+	}
+	if got := describeItemAction("agentMessage", "", ""); got != "replying" {
+		t.Fatalf("agentMessage action = %q", got)
+	}
+	inst := &Instance{activity: ActivityWorking, subs: map[chan Event]struct{}{}, itemText: map[string]*strings.Builder{}, itemMeta: map[string]map[string]any{}}
+	_, _, ch, unsub := inst.Subscribe()
+	defer unsub()
+
+	inst.setAction("thinking")
+	if got := inst.Status().Action; got != "thinking" {
+		t.Fatalf("Status().Action = %q, want thinking", got)
+	}
+	select {
+	case ev := <-ch:
+		if ev.Type != "status" || ev.Action != "thinking" {
+			t.Fatalf("unexpected status event: %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for status action event")
+	}
+
+	inst.setTurnCompleted("turn-1", "completed")
+	if got := inst.Status().Action; got != "" {
+		t.Fatalf("Status().Action after turn complete = %q, want empty", got)
+	}
+}
