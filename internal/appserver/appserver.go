@@ -223,12 +223,24 @@ func (m *Manager) Start(ctx context.Context, cfg StartConfig) (*Instance, error)
 		_ = inst.Stop()
 		return nil, err
 	}
-	// From here an exit is reported through OnExit; a failed start is
-	// reported by the error Start returns instead.
-	inst.started.Store(true)
+	if strings.TrimSpace(cfg.Prompt) != "" {
+		turnCtx, turnCancel := context.WithTimeout(ctx, rpcTimeout)
+		err := inst.SendMessage(turnCtx, cfg.Prompt)
+		turnCancel()
+		if err != nil {
+			_ = inst.Stop()
+			return nil, fmt.Errorf("start initial turn: %w", err)
+		}
+	}
 
-	// Register in the manager, replacing any stale instance for the same key.
+	// Publish under m.mu so waitLoop either observes started=true and
+	// reports OnExit, or exited first so Start returns an error instead.
 	m.mu.Lock()
+	if inst.exited.Load() {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("codex app-server exited during startup")
+	}
+	inst.started.Store(true)
 	prev := m.instances[cfg.Key]
 	m.instances[cfg.Key] = inst
 	m.mu.Unlock()
@@ -238,16 +250,6 @@ func (m *Manager) Start(ctx context.Context, cfg StartConfig) (*Instance, error)
 
 	if cfg.OnThread != nil && inst.ThreadID() != "" {
 		cfg.OnThread(inst.ThreadID())
-	}
-
-	if strings.TrimSpace(cfg.Prompt) != "" {
-		turnCtx, turnCancel := context.WithTimeout(ctx, rpcTimeout)
-		err := inst.SendMessage(turnCtx, cfg.Prompt)
-		turnCancel()
-		if err != nil {
-			_ = inst.Stop()
-			return nil, fmt.Errorf("start initial turn: %w", err)
-		}
 	}
 
 	return inst, nil
@@ -567,7 +569,9 @@ func (i *Instance) applyInstructions(ctx context.Context) error {
 	params := i.buildThreadParams(instructions)
 	params["threadId"] = threadID
 	params["excludeTurns"] = true
-	if err := i.call(ctx, "thread/resume", params, nil); err != nil {
+	callCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	defer cancel()
+	if err := i.call(callCtx, "thread/resume", params, nil); err != nil {
 		return fmt.Errorf("sync developerInstructions: %w", err)
 	}
 	i.mu.Lock()
@@ -735,13 +739,10 @@ func (i *Instance) Screen(historyLines int) string {
 	i.mu.Lock()
 	text := string(i.buf)
 	i.mu.Unlock()
-	keep := 50 + historyLines
-	if keep <= 0 {
-		keep = 50
-	}
 	lines := strings.Split(text, "\n")
-	if len(lines) > keep {
-		lines = lines[len(lines)-keep:]
+	h := max(historyLines, 0)
+	if len(lines) > 50 && len(lines)-50 > h {
+		lines = lines[len(lines)-50-h:]
 	}
 	return strings.Join(lines, "\n")
 }
@@ -1010,11 +1011,12 @@ func (i *Instance) waitLoop() {
 	if i.mgr.instances[i.key] == i {
 		delete(i.mgr.instances, i.key)
 	}
+	reportExit := i.started.Load()
 	i.mgr.mu.Unlock()
 
 	close(i.done)
 
-	if i.onExit != nil && i.started.Load() {
+	if i.onExit != nil && reportExit {
 		i.onExit(exitCode, intentional)
 	}
 }

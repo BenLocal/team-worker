@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,5 +62,13 @@ func TestScreenNegativeHistory(t *testing.T) {
 	}
 	if got := strings.Count(out, "\n") + 1; got != 50 || !strings.HasSuffix(out, "last-line") {
 		t.Fatalf("Screen(-100) returned %d lines, want the default 50 ending in last-line", got)
+	}
+	// Very large history must not overflow 50+history into a negative slice index.
+	out, err = Screen(model.Agent{Backend: model.BackendAppServer, Target: logPath}, math.MaxInt)
+	if err != nil {
+		t.Fatalf("Screen(MaxInt) failed: %v", err)
+	}
+	if got := strings.Count(out, "\n") + 1; got != 81 || !strings.HasSuffix(out, "last-line") {
+		t.Fatalf("Screen(MaxInt) returned %d lines, want all 81 lines", got)
 	}
 }

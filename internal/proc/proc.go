@@ -47,8 +47,9 @@ func Screen(a model.Agent, history int) (string, error) {
 		return "", err
 	}
 	lines := strings.Split(string(data), "\n")
-	if keep := 50 + max(history, 0); len(lines) > keep {
-		lines = lines[len(lines)-keep:]
+	h := max(history, 0)
+	if len(lines) > 50 && len(lines)-50 > h {
+		lines = lines[len(lines)-50-h:]
 	}
 	return strings.Join(lines, "\n"), nil
 }
