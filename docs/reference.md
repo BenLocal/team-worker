@@ -199,7 +199,7 @@ team-workerd 记录这些事件：
 | `PUT /v1/teams/{team}/members/{name}/plan-required` | 打开或关闭成员的计划审批要求（`required`、`user`） |
 | `GET/POST /v1/teams/{team}/requests` | 列出请示（`status`，pending 在前、再按时间倒序）/ 创建请示（`from`、`summary`、`body`、`options`、`recommended`、`humanOnly`），同时给收件箱 `operator` 发 `decision_request` |
 | `GET /v1/teams/{team}/requests/{id}` | 查询请示 |
-| `POST /v1/teams/{team}/requests/{id}/decide` | 决定请示：`action` 为 `approve`（有选项时带 `choice`）、`reject`（`reply` 写原因）或 `answer`（`reply` 写答复）；`decidedBy` 默认 `operator`，不能是团队成员或 `auto`；AI 决定过的可以再决定一次（覆盖） |
+| `POST /v1/teams/{team}/requests/{id}/decide` | 决定请示：`action` 为 `approve`（有选项时带 `choice`）、`reject`（`reply` 写原因）或 `answer`（`reply` 写答复）；`decidedBy` 默认 `operator`，不能是团队成员；仅允许决定状态为 `pending` 的请示 |
 | `GET/POST /v1/teams/{team}/tasks` | 列出（`status`、`owner`、`priority`、`sort=priority`）/ 创建任务 |
 | `GET /v1/teams/{team}/tasks/stats` | 任务统计 |
 | `GET/PATCH /v1/teams/{team}/tasks/{id}` | 任务详情 / 更新任务；`result` 保存最终结果，`progress` 追加阶段，`kind` / `parentId` 关联目标，`supersededBy` 配合 `status: "superseded"` 交接旧轮 |

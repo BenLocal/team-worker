@@ -155,7 +155,7 @@ TEAM_WORKER_CONFIG_DIR=docker/magpie-config.local \
   ./docker/team-worker.sh start /项目目录
 ```
 
-`magpie-config/` 存放 `providers.yaml`、`skills.yaml`、`prompt.yaml`、`mcp.yaml`、`plugin.yaml` 和 `env.yaml`，格式与 ClawTeam-Docker 相同，每个文件里有注释示例。启动脚本默认挂载本目录下的文件，也可用 `TEAM_WORKER_PROVIDERS_FILE`、`TEAM_WORKER_SKILLS_FILE`、`TEAM_WORKER_PROMPT_FILE`、`TEAM_WORKER_MCP_FILE`、`TEAM_WORKER_PLUGIN_FILE` 指定宿主机文件。使用 Compose 时把整个目录只读挂载到 `/etc/team-worker`：
+`magpie-config/` 存放 `providers.yaml`、`skills.yaml`、`prompt.yaml`、`mcp.yaml`、`plugin.yaml` 和 `env.yaml`，格式与 ClawTeam-Docker 相同，每个文件里有注释示例。启动脚本默认挂载本目录下的文件，也可用 `TEAM_WORKER_PROVIDERS_FILE`、`TEAM_WORKER_SKILLS_FILE`、`TEAM_WORKER_PROMPT_FILE`、`TEAM_WORKER_MCP_FILE`、`TEAM_WORKER_PLUGIN_FILE`、`TEAM_WORKER_ENV_CONFIG_FILE` 指定宿主机文件。使用 Compose 时把整个目录只读挂载到 `/etc/team-worker`：
 
 ```yaml
 services:
@@ -190,7 +190,7 @@ volumes:
 | 子命令 | 作用 |
 | --- | --- |
 | `proxy` | 把代理写入 `~/.docker/config.json`，保留 registry 登录 |
-| `magpie FILE` | 导入 providers.yaml，标准输出打印选定的模型 |
+| `magpie FILE` | 导入 providers.yaml 并配置 Codex 模型与 effort |
 | `env FILE` | 导入 `env.yaml` 到 Magpie Library 环境变量，并写出可选的 0600 凭据文件 |
 | `plugins FILE` / `skills [--update] [FILE]` / `mcp FILE` / `prompt FILE` | 导入插件、技能、MCP、Instructions |
 | `systemd prepare\|agent\|magpie` | DinD 模式下把运行配置交给 systemd，并启动对应服务 |

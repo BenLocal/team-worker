@@ -81,7 +81,7 @@ Leader 需要用户拍板时会建请示（`decision_request` 消息发到 `oper
 
 ```bash
 tw request list <team> --status pending
-tw request show <team> <请示ID>                          # 背景、选项、推荐项，AI 没决定的原因
+tw request show <team> <请示ID>                          # 背景、选项、推荐项
 tw request decide <team> <请示ID> --choice B -m "<说明>"  # 批准某个选项；没有选项时用 --approve
 tw request decide <team> <请示ID> --reject -m "<原因>"
 tw request decide <team> <请示ID> --reply "<答复>"
