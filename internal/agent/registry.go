@@ -160,11 +160,14 @@ func (f file) build(path string, defs []Def) (*cli, error) {
 		c.skipEnv = f.SkipPermissionsEnv
 	}
 	// prompt_subprocess is the older name of prompt and wins when both are set.
-	for _, value := range []string{f.Prompt, f.PromptSubprocess} {
-		if value == "" {
-			continue
-		}
-		mode, err := ParsePromptMode(value)
+	// Resolve the winning value before parsing so an older file with
+	// prompt = "paste" and prompt_subprocess = "stdin" still loads.
+	promptValue := f.Prompt
+	if f.PromptSubprocess != "" {
+		promptValue = f.PromptSubprocess
+	}
+	if promptValue != "" {
+		mode, err := ParsePromptMode(promptValue)
 		if err != nil {
 			return nil, err
 		}

@@ -126,6 +126,19 @@ func TestInvalidAdapters(t *testing.T) {
 	}
 }
 
+func TestPromptSubprocessOverridesRemovedPaste(t *testing.T) {
+	dir := t.TempDir()
+	writeAdapter(t, dir, "legacy.toml", "match = [\"legacy\"]\nprompt = \"paste\"\nprompt_subprocess = \"stdin\"\n")
+	r, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load legacy adapter with prompt_subprocess override: %v", err)
+	}
+	plan := r.For([]string{"legacy"}).Prepare(agent.Session{Command: []string{"legacy"}, Prompt: "hello"})
+	if plan.Stdin != "hello" {
+		t.Fatalf("plan.Stdin = %q, want %q", plan.Stdin, "hello")
+	}
+}
+
 func TestCodexHooksAreOptIn(t *testing.T) {
 	s := agent.Session{Command: []string{"codex"}, Prompt: "P", Team: "demo", AgentName: "bob",
 		WorkerBin: "/opt/tw/team-worker"}
