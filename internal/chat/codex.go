@@ -240,7 +240,7 @@ func requestCodexTurn(ctx context.Context, stdin io.Writer, stdout io.Reader, wo
 		}
 	}
 	allowTools := codexToolsAllowed(kind, input)
-	initialize := map[string]any{"clientInfo": map[string]string{"name": "team-worker", "version": "1"}}
+	initialize := map[string]any{"clientInfo": map[string]string{"name": "codex", "version": "1"}}
 	if allowTools && input.interact != nil {
 		initialize["capabilities"] = map[string]bool{"experimentalApi": true}
 	}

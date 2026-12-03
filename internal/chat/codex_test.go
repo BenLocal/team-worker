@@ -66,6 +66,14 @@ func TestRoutingCodexAppServerProtocol(t *testing.T) {
 					var result any = map[string]any{}
 					switch method {
 					case "initialize":
+						var params struct {
+							ClientInfo map[string]string `json:"clientInfo"`
+						}
+						if err := json.Unmarshal(request.Params, &params); err != nil {
+							t.Errorf("Invalid initialize params: %v", err)
+						} else if params.ClientInfo["name"] != "codex" {
+							t.Errorf("clientInfo.name = %q, want codex", params.ClientInfo["name"])
+						}
 						if test.interactive != "" && !strings.Contains(string(request.Params), `"experimentalApi":true`) {
 							t.Error("Interactive server requests were not enabled")
 						}

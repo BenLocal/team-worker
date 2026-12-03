@@ -40,6 +40,10 @@ for raw in sys.stdin:
     if method == "initialize":
         if os.environ.get("MOCK_EXIT_ON_INIT"):
             sys.exit(3)
+        name = params.get("clientInfo", {}).get("name")
+        if name != "codex":
+            emit({"id": mid, "error": {"code": -32602, "message": "expected Codex client name, got %r" % name}})
+            continue
         emit({"id": mid, "result": {"userAgent": "mock-codex/1"}})
     elif method == "initialized":
         pass

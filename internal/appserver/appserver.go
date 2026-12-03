@@ -453,7 +453,7 @@ func (i *Instance) Status() StatusSnapshot {
 func (i *Instance) handshake(ctx context.Context, cfg StartConfig, modelName string) error {
 	initParams := map[string]any{
 		"clientInfo": map[string]string{
-			"name":    "team-worker",
+			"name":    "codex",
 			"version": "1",
 		},
 	}
