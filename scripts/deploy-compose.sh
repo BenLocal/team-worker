@@ -72,6 +72,8 @@ rm -rf "$ROOT/bin/docker/nginx" && mkdir "$ROOT/bin/docker/nginx"
 cp "$ROOT/docker/nginx.conf" "$ROOT/bin/docker/nginx/team-worker.conf"
 cp "$ROOT/docker/nginx-proxy.conf" "$ROOT/bin/docker/nginx/team-worker-proxy.conf"
 cp "$ROOT/docker/nginx-magpie-session.conf" "$ROOT/bin/docker/nginx/"
+rm -rf "$ROOT/bin/docker/skills" && mkdir "$ROOT/bin/docker/skills"
+cp -r "$ROOT/skills/reframe" "$ROOT/skills/statechart" "$ROOT/bin/docker/skills/"
 ah --timeout 240s cp -r "$ROOT/bin/docker" "$host:$build"
 local_sums=$(cd "$ROOT/bin/docker" && sha256sum team-worker team-workerd team-worker-ops)
 remote_sums=$(ah --timeout 60s connect "$host" "cd '$build' && sha256sum team-worker team-workerd team-worker-ops")
@@ -93,7 +95,9 @@ COPY docker-entrypoint.sh /usr/local/bin/team-worker-docker-entrypoint
 COPY desktop.sh /usr/local/bin/team-worker-desktop
 COPY systemd/ /etc/systemd/system/
 COPY nginx/ /etc/nginx/
-RUN chmod 755 /usr/local/bin/container-entrypoint /usr/local/bin/team-worker-docker-entrypoint /usr/local/bin/team-worker-desktop
+COPY skills/ /opt/team-worker/skills/
+RUN chmod 755 /usr/local/bin/container-entrypoint /usr/local/bin/team-worker-docker-entrypoint /usr/local/bin/team-worker-desktop \
+    && chmod -R a+rX /opt/team-worker/skills
 ENV $daemon_env
 USER node
 DOCKERFILE

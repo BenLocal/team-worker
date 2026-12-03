@@ -53,6 +53,8 @@
 ## 📇 项目 Skill 索引（全仓 SKILL.md，脚本生成）
 <!-- SKILLS:START -->
 - **interrogate** — 用户要求运行 /interrogate 或让多个评审独立复现改动或方案的失败场景时使用 （`skills/interrogate`）
+- **reframe** — 说不清需求边界或问题本质时，从现有代码、文档和原话出发，先列出候选问题并选定主线，再给出能改变架构选型的专业术语、邻近领域解法与类比失效边界，最后用新术语重写描述 （`skills/reframe`）
+- **statechart** — 从代码、协议或设计方案中提取状态机，核查非法状态转换、漏处理事件、并发竞态、死锁与中间态不一致等缺口，并输出带证据的 Mermaid 状态图与缺口清单 （`skills/statechart`）
 - **teamworker** — 从团队外部远程操作已部署的 team-worker 多 Agent 团队（替代原 ClawTeam OpenAPI）：查看团队和看板、给成员派任务、给 Leader 发消息、等任务完成、查 Agent… （`skills/teamworker`）
 <!-- SKILLS:END -->
 

@@ -2,8 +2,10 @@
 # sources:
 #   - source: /workspace/team-skills/skills
 #     agents: [codex]
-# The image exports agent-desktop's version-matched skills here, so every
-# agent can operate the container's virtual desktop.
+# The image exports agent-desktop's version-matched skills and bundled
+# team-worker skills here so every agent discovers them on demand.
 sources:
   - source: /opt/agent-desktop/skills
+    agents: [codex]
+  - source: /opt/team-worker/skills
     agents: [codex]
