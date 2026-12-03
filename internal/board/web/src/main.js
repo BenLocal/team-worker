@@ -1032,7 +1032,7 @@ function setView(view) {
     if (panel) panel.hidden = v !== view;
     $("tab-" + v)?.setAttribute("aria-selected", String(v === view));
   }
-  // Hidden terminals would keep their WebSockets and tmux viewers open.
+  // Hidden session cards would keep their WebSockets open.
   if (view !== "sessions") disposeTerminals();
   state.keys = {};
   writeURL();
@@ -1048,8 +1048,8 @@ function currentTermAgent(board) {
 function renderTerminals(board) {
   const single = state.termLayout === "single";
   const current = currentTermAgent(board);
-  // The single view keeps only the shown member's terminal: the others
-  // would hold WebSockets and tmux viewers nobody sees.
+  // The single view keeps only the shown member's stream: the others
+  // would hold WebSockets nobody sees.
   const wanted = new Set(board.members.filter((m) => !single || m.name === current).map((m) => m.name));
   for (const [name, card] of terms) if (!wanted.has(name)) { card.dispose(); terms.delete(name); }
   for (const m of board.members) {

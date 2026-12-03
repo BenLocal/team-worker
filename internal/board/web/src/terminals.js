@@ -4,7 +4,7 @@
 // cards, status updates) over WebSocket.
 import { workLabel, activityLabel, protocolLabel } from "./member-work.js";
 import { openMemberPrompt } from "./prompt-dialog.js";
-import { renderMarkdown } from "./markdown.js";
+import { StreamdownHost } from "./streamdown-host.js";
 
 export const initTerminals = () => Promise.resolve();
 
@@ -38,9 +38,6 @@ export function setBoardHost(h) { boardHost = h || boardHost; }
 export function describe(member) {
   const a = member.agent;
   if (!a) return { live: false, log: false, reason: "Not started yet" };
-  if (a.backend === "subprocess") {
-    return { live: false, log: true, reason: "Background process" };
-  }
   if (a.backend !== "app-server") {
     return { live: false, log: true, reason: `Backend '${a.backend}'` };
   }
@@ -113,12 +110,13 @@ export class AgentTerminal {
     this.activity = member.agent?.activity || "";
     this.action = member.agent?.action || "";
     this.threadId = "";
-    this.itemNodes = new Map(); // itemId -> { el, bodyEl, content, kind, meta, stateEl, live }
+    this.itemNodes = new Map(); // itemId -> { el, bodyEl, mdId, content, kind, meta, stateEl, live }
     // Keys of rendered messages without an item id, to skip a replayed duplicate.
     this.seenMessages = new Set();
     // Stream events held while the transcript reloads after (re)connecting.
     this.buffered = null;
     this.transcriptSeq = 0;
+    this.streamdown = new StreamdownHost();
 
     this.element = document.createElement("section");
     this.element.className = "term-card conv-card";
@@ -151,13 +149,6 @@ export class AgentTerminal {
         <div class="conv-feed" role="log" aria-live="polite"></div>
         <button type="button" class="conv-jump-bottom" hidden>↓ Latest</button>
       </div>
-      <form class="conv-composer">
-        <textarea class="conv-input" rows="1" placeholder="Send a message to Codex (Enter to send, Shift+Enter for newline)..."></textarea>
-        <div class="conv-composer-actions">
-          <button type="button" class="conv-stop" hidden>Stop</button>
-          <button type="submit" class="conv-send">Send</button>
-        </div>
-      </form>
       <p class="term-error" role="status"></p>`;
 
     this.statusEl = this.element.querySelector(".term-status");
@@ -169,10 +160,6 @@ export class AgentTerminal {
     this.historyLabel = this.element.querySelector(".conv-history-label");
     this.threadEl = this.element.querySelector(".conv-thread-id");
     this.jumpBtn = this.element.querySelector(".conv-jump-bottom");
-    this.composer = this.element.querySelector(".conv-composer");
-    this.inputEl = this.element.querySelector(".conv-input");
-    this.sendBtn = this.element.querySelector(".conv-send");
-    this.stopBtn = this.element.querySelector(".conv-stop");
 
     this.element.querySelector(".term-name").textContent = member.name;
     this.promptButton.addEventListener("click", () => openMemberPrompt(this.team, this.member.name, this.member.user, this.promptButton));
@@ -194,7 +181,6 @@ export class AgentTerminal {
         this.error.textContent = error.message;
       }
     });
-    this.stopBtn.addEventListener("click", () => this.sendCommand({ type: "interrupt" }));
     this.jumpBtn.addEventListener("click", () => {
       this.autoScroll = true;
       this.jumpBtn.hidden = true;
@@ -207,40 +193,12 @@ export class AgentTerminal {
       this.jumpBtn.hidden = this.autoScroll;
     });
 
-    this.inputEl.addEventListener("input", () => this.autoSizeInput());
-    this.inputEl.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-        event.preventDefault();
-        this.submitMessage();
-      }
-    });
-    this.composer.addEventListener("submit", (event) => {
-      event.preventDefault();
-      this.submitMessage();
-    });
-
     this.update(member, tasks);
     // A live card loads its transcript once the stream is connected.
     if (this.state.live) this.connect();
     else {
       this.loadTranscript();
       if (this.state.log) this.startPoll();
-    }
-  }
-
-  autoSizeInput() {
-    this.inputEl.style.height = "auto";
-    this.inputEl.style.height = Math.min(this.inputEl.scrollHeight, 120) + "px";
-  }
-
-  submitMessage() {
-    const text = this.inputEl.value.trim();
-    if (!text) return;
-    if (this.sendCommand({ type: "message", text })) {
-      this.inputEl.value = "";
-      this.autoSizeInput();
-      this.autoScroll = true;
-      this.scrollToBottom();
     }
   }
 
@@ -269,8 +227,6 @@ export class AgentTerminal {
     this.element.querySelector(".term-task").textContent = tasks.length ? "Task: " + tasks.join("; ") : "";
 
     this.element.classList.toggle("offline", !this.state.live);
-    this.composer.hidden = !this.state.live;
-    this.stopBtn.hidden = !this.state.live || this.activity !== "working";
 
     if (this.state.live && !prev.live) {
       this.stopPoll();
@@ -320,6 +276,8 @@ export class AgentTerminal {
       // Items still streaming are not saved yet; keep them across the reload
       // only while the agent is still live.
       const streaming = this.state.live ? [...this.itemNodes].filter(([, node]) => node.live) : [];
+      const keepMdIds = new Set(streaming.map(([, node]) => node.mdId).filter(Boolean));
+      this.streamdown.clear(keepMdIds);
       this.feed.replaceChildren();
       this.itemNodes.clear();
       this.seenMessages.clear();
@@ -366,6 +324,7 @@ export class AgentTerminal {
       if (!first) break;
       const id = first.dataset.itemId;
       if (id) this.itemNodes.delete(id);
+      if (first.dataset.mdId) this.streamdown.unmount(first.dataset.mdId);
       first.remove();
     }
   }
@@ -438,7 +397,8 @@ export class AgentTerminal {
     bubble.className = "conv-bubble-user";
     const body = document.createElement("div");
     body.className = "conv-user-text conv-md";
-    body.innerHTML = renderMarkdown(text);
+    const mdId = this.streamdown.mount(body, text, false);
+    if (mdId) row.dataset.mdId = mdId;
     bubble.append(body);
     if (kind === "steer" || ts) {
       const foot = document.createElement("div");
@@ -461,7 +421,8 @@ export class AgentTerminal {
     }
     const body = document.createElement("div");
     body.className = "conv-assistant-body conv-md" + (streaming ? " streaming" : "");
-    body.innerHTML = renderMarkdown(text);
+    const mdId = this.streamdown.mount(body, text, Boolean(streaming));
+    if (mdId) row.dataset.mdId = mdId;
     row.append(body);
     if (ts) {
       const meta = document.createElement("div");
@@ -469,7 +430,7 @@ export class AgentTerminal {
       meta.textContent = ts;
       row.append(meta);
     }
-    return { el: row, bodyEl: body, content: text, role: "assistant", kind, live: Boolean(streaming) };
+    return { el: row, bodyEl: body, mdId, content: text, role: "assistant", kind, live: Boolean(streaming) };
   }
 
   thinkingTitle(text, streaming) {
@@ -499,10 +460,11 @@ export class AgentTerminal {
 
     const body = document.createElement("div");
     body.className = "conv-thinking-body conv-md" + (streaming ? " streaming" : "");
-    body.innerHTML = renderMarkdown(text);
+    const mdId = this.streamdown.mount(body, text, Boolean(streaming));
+    if (mdId) details.dataset.mdId = mdId;
 
     details.append(summary, body);
-    return { el: details, bodyEl: body, labelEl: label, content: text, role: "assistant", kind: "reasoning", live: Boolean(streaming) };
+    return { el: details, bodyEl: body, mdId, labelEl: label, content: text, role: "assistant", kind: "reasoning", live: Boolean(streaming) };
   }
 
   buildToolCard(kind, meta, output, running) {
@@ -559,9 +521,13 @@ export class AgentTerminal {
     for (const node of this.itemNodes.values()) {
       if (!node.live) continue;
       node.live = false;
+      node.bodyEl?.classList.remove("streaming");
       node.el?.classList.remove("streaming");
-      if (node.statusEl && node.statusEl.textContent === "running...") {
-        node.statusEl.textContent = "interrupted";
+      if (node.mdId) {
+        this.streamdown.update(node.mdId, node.content, false);
+      }
+      if (node.stateEl && node.stateEl.textContent === "running...") {
+        node.stateEl.textContent = "interrupted";
       }
     }
   }
@@ -579,7 +545,6 @@ export class AgentTerminal {
         this.settleLiveNodes();
       }
       this.syncIndicator(this.member.agent, msg.alive !== false);
-      this.stopBtn.hidden = !this.state.live || this.activity !== "working";
       this.setStatus(msg.alive === false ? "offline" : this.liveStatusText(), msg.alive === false ? "disconnected" : "connected");
       return;
     }
@@ -642,7 +607,7 @@ export class AgentTerminal {
       }
       node.content += msg.data || "";
       if (node.role === "assistant") {
-        node.bodyEl.innerHTML = renderMarkdown(node.content);
+        this.streamdown.update(node.mdId, node.content, true);
         if (node.kind === "reasoning" && node.labelEl) {
           node.labelEl.textContent = this.thinkingTitle(node.content, true);
         }
@@ -672,13 +637,14 @@ export class AgentTerminal {
       node.live = false;
       if (node.role === "assistant") {
         node.bodyEl.classList.remove("streaming");
-        node.bodyEl.innerHTML = renderMarkdown(node.content);
-        if (node.kind === "reasoning") {
-          if (node.labelEl) node.labelEl.textContent = this.thinkingTitle(node.content, false);
-          if (!node.content.trim()) {
-            node.el.remove();
-            if (id) this.itemNodes.delete(id);
-          } else {
+        if (node.kind === "reasoning" && !node.content.trim()) {
+          this.streamdown.unmount(node.mdId);
+          node.el.remove();
+          if (id) this.itemNodes.delete(id);
+        } else {
+          this.streamdown.update(node.mdId, node.content, false);
+          if (node.kind === "reasoning") {
+            if (node.labelEl) node.labelEl.textContent = this.thinkingTitle(node.content, false);
             node.el.open = false;
           }
         }
@@ -699,15 +665,6 @@ export class AgentTerminal {
     }
   }
 
-  sendCommand(payload) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      this.error.textContent = "Stream is not connected";
-      return false;
-    }
-    this.ws.send(JSON.stringify(payload));
-    return true;
-  }
-
   async connect() {
     if (this.disposed || !this.state.live) return;
     this.closeWS();
@@ -719,7 +676,6 @@ export class AgentTerminal {
       const data = await request("api/terminal/ticket", {
         team: this.team,
         agent: this.member.name,
-        control: true,
       });
       if (this.disposed || gen !== this.generation) return;
       const wsURL = new URL("api/terminal/ws", location.href);
@@ -814,6 +770,7 @@ export class AgentTerminal {
     this.generation++;
     this.closeWS();
     this.stopPoll();
+    this.streamdown.dispose();
     this.element.remove();
     if (selected === this) selectCard(null);
   }

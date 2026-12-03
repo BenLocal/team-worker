@@ -1,6 +1,5 @@
 // Package live serves the web board's live agent streams: a browser subscribes
-// to an agent's Codex app-server output over a WebSocket and, with control
-// enabled, can send messages or interrupt the current turn.
+// to an agent's Codex app-server output over a read-only WebSocket.
 package live
 
 import (
@@ -30,16 +29,12 @@ const (
 	ticketTTL    = 30 * time.Second
 	pingInterval = 20 * time.Second
 	idleTimeout  = 60 * time.Second
-	// controlQueue is how many browser messages may wait for delivery.
-	controlQueue = 8
 )
 
-// StreamSource provides live output streaming and turn control for running
-// app-server agents. *appserver.Manager implements this interface.
+// StreamSource provides live output streaming for running app-server agents.
+// *appserver.Manager implements this interface.
 type StreamSource interface {
 	Subscribe(key string) (history string, status appserver.StatusSnapshot, ch <-chan appserver.Event, cancel func(), ok bool)
-	SendMessage(ctx context.Context, key, runID, text string) error
-	Interrupt(ctx context.Context, key, runID string) error
 }
 
 // userError is an error whose text is safe to show in the browser.
@@ -81,7 +76,6 @@ func sameOrigin(r *http.Request) bool {
 
 type ticket struct {
 	key     string
-	control bool
 	expires time.Time
 }
 
@@ -136,14 +130,8 @@ func newTerminals(resolve resolver, src StreamSource) *terminals {
 }
 
 type ticketRequest struct {
-	Team    string `json:"team"`
-	Agent   string `json:"agent"`
-	Control bool   `json:"control"`
-}
-
-type clientMessage struct {
-	Type string `json:"type"` // "message", "interrupt"
-	Text string `json:"text,omitempty"`
+	Team  string `json:"team"`
+	Agent string `json:"agent"`
 }
 
 type closeError struct {
@@ -184,12 +172,12 @@ func (t *terminals) handleTicket(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": errUnavailable.Error()})
 		return
 	}
-	token, err := t.tickets.issue(ticket{key: key, control: req.Control})
+	token, err := t.tickets.issue(ticket{key: key})
 	if err != nil {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ticket": token, "control": req.Control})
+	writeJSON(w, http.StatusOK, map[string]any{"ticket": token})
 }
 
 func (t *terminals) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -229,10 +217,10 @@ func (t *terminals) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(maxMessage)
-	t.relay(r.Context(), conn, tok.key, tok.control, status, ch)
+	t.relay(r.Context(), conn, status, ch)
 }
 
-func (t *terminals) relay(parent context.Context, conn *websocket.Conn, key string, control bool, status appserver.StatusSnapshot, ch <-chan appserver.Event) {
+func (t *terminals) relay(parent context.Context, conn *websocket.Conn, status appserver.StatusSnapshot, ch <-chan appserver.Event) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 
@@ -261,7 +249,7 @@ func (t *terminals) relay(parent context.Context, conn *websocket.Conn, key stri
 
 	var lastRead atomic.Int64
 	lastRead.Store(time.Now().UnixNano())
-	errs := make(chan error, 5)
+	errs := make(chan error, 3)
 	var wg sync.WaitGroup
 	run := func(fn func() error) {
 		wg.Add(1)
@@ -314,40 +302,10 @@ func (t *terminals) relay(parent context.Context, conn *websocket.Conn, key stri
 		}
 	})
 
-	// Control commands run off the read loop so it keeps reading pongs and
-	// later commands; interrupts get their own queue so a slow message send
-	// cannot hold a Stop back.
-	messages := make(chan string, controlQueue)
-	interrupts := make(chan struct{}, 1)
+	// Drain incoming frames so WebSocket pongs and close frames are processed.
 	run(func() error {
 		for {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case text := <-messages:
-				if err := t.src.SendMessage(ctx, key, "", text); err != nil {
-					_ = sendJSON(appserver.Event{Type: "error", Data: err.Error()})
-				}
-			}
-		}
-	})
-	run(func() error {
-		for {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-interrupts:
-				if err := t.src.Interrupt(ctx, key, ""); err != nil {
-					_ = sendJSON(appserver.Event{Type: "error", Data: err.Error()})
-				}
-			}
-		}
-	})
-
-	// Read control commands from browser.
-	run(func() error {
-		for {
-			typ, data, err := conn.Read(ctx)
+			_, _, err := conn.Read(ctx)
 			if err != nil {
 				if websocket.CloseStatus(err) == websocket.StatusMessageTooBig {
 					return closeError{websocket.StatusMessageTooBig, "Invalid stream message"}
@@ -355,33 +313,6 @@ func (t *terminals) relay(parent context.Context, conn *websocket.Conn, key stri
 				return err
 			}
 			lastRead.Store(time.Now().UnixNano())
-			if typ != websocket.MessageText {
-				continue
-			}
-			var msg clientMessage
-			if json.Unmarshal(data, &msg) != nil {
-				continue
-			}
-			if !control {
-				continue
-			}
-			switch msg.Type {
-			case "message":
-				text := strings.TrimSpace(msg.Text)
-				if text == "" {
-					continue
-				}
-				select {
-				case messages <- text:
-				default:
-					_ = sendJSON(appserver.Event{Type: "error", Data: "too many pending messages; try again shortly"})
-				}
-			case "interrupt":
-				select {
-				case interrupts <- struct{}{}:
-				default: // an interrupt is already pending
-				}
-			}
 		}
 	})
 

@@ -68,17 +68,15 @@ async function waitText(locator, re, ms = 20000) {
     await page.route("**/api/terminal/ticket", (route) => route.abort());
     await page.evaluate(() => window.__sockets.forEach((ws) => ws.close()));
     await waitText(status, /disconnected|offline|interrupted|connecting/i);
-    await sleep(15500); // the deliverer waits 15s after start before sending
     cli("inbox", "send", "demo", "alice", "while-offline");
-    await sleep(2000);
+    await sleep(1500);
     await page.unroute("**/api/terminal/ticket");
     await waitText(feed, /ECHO-2/, 30000);
     await waitText(status, /live/, 30000);
     console.log("PASS: a turn that ran while the stream was down shows after reconnecting");
 
     // 2. Load more during a streaming reply keeps the streamed text.
-    await card.locator(".conv-input").fill("slow-stream");
-    await card.locator(".conv-input").press("Enter");
+    cli("inbox", "send", "demo", "alice", "slow-stream");
     await waitText(feed, /part2 /);
     await card.locator(".more-history").evaluate((b) => { b.disabled = false; b.click(); });
     await sleep(600);

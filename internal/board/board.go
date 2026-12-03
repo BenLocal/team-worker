@@ -95,12 +95,6 @@ func newHandler(c *client.Client, terminals http.Handler) http.Handler {
 		v, err := oversight(r.Context(), c, r.PathValue("team"))
 		reply(w, v, err)
 	})
-	// The daemon reads the screen on its machine, wherever this board runs.
-	mux.HandleFunc("GET /api/teams/{team}/agents/{name}/screen", func(w http.ResponseWriter, r *http.Request) {
-		history, _ := strconv.Atoi(r.URL.Query().Get("history"))
-		text, err := c.AgentScreen(r.Context(), r.PathValue("team"), r.PathValue("name"), history)
-		reply(w, map[string]string{"screen": text}, err)
-	})
 	// Persisted structured conversation history from transcripts.db (bounded).
 	mux.HandleFunc("GET /api/teams/{team}/agents/{name}/transcript", func(w http.ResponseWriter, r *http.Request) {
 		limit := 60
