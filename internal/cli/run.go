@@ -87,7 +87,7 @@ func (a *app) runCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVarP(&team, "team", "t", "default", "Team name")
-	f.StringVar(&backend, "backend", model.BackendAppServer, "Backend: app-server or subprocess")
+	f.StringVar(&backend, "backend", model.BackendAppServer, "Agent backend (app-server)")
 	f.StringVarP(&profileName, "profile", "P", "", "Runtime profile")
 	addWorkspaceFlags(cmd, &repos)
 	f.BoolVar(&resume, "resume", false, "Resume the team leader's saved session when the team exists")

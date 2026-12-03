@@ -21,9 +21,9 @@
 - [x] 修复 Codex 自动捕获会话 ID 时的工作目录别名匹配。按文件系统身份识别同一目录；macOS 下传入 `/tmp/...`、原生记录为 `/private/tmp/...` 时，会话 ID 自动捕获、真实续接和无工具暗号回忆均通过。
 - [x] OpenCode（1.18.29）自动捕获会话 ID：daemon 只读查询 `opencode.db`，按工作目录（含 `/var` 与 `/private/var` 别名）、Agent 身份和启动时间匹配顶层会话。2026-11-04 用真实 daemon 和 opencode 实测：会话 ID 自动保存，`agent resume --dry-run` 生成 `opencode run --format json --session <id>`。
 - 2026-12-01：内置适配器只保留 codex，claude、dsh、gemini、kimi、qwen、opencode、pi 的支持和 tmux 后端都已移除，原先针对它们的补测不再进行。
-- [ ] app-server 成员 keepalive 崩溃后自动续接的端到端验证：目前只有重启判定（次数上限、退避、环境变量层透传）的单元测试。
+- [x] `scripts/verify-sessions.py` 用真实 daemon 和模拟 Codex app-server 验证有限重试、原线程续接、旧退出事件隔离与停止意图。
 
-上述补测使用 `scripts/verify-native-sessions.py`，只覆盖 subprocess 启动和手动 `agent resume`。
+当前的 `scripts/verify-native-sessions.py` 使用 app-server 验收真实 Codex 的手动续接。
 
 ### 2. `plan` 审批
 

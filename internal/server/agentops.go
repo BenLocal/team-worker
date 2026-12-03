@@ -3,12 +3,8 @@ package server
 import (
 	"context"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
-	"time"
 
-	"github.com/benlocal/team-worker/internal/agent"
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/proc"
 	"github.com/benlocal/team-worker/internal/store"
@@ -34,76 +30,12 @@ func (s *Server) memberUser(ctx context.Context, team, name string) string {
 	return ""
 }
 
-// captureSession fills in a session id the CLI could not be given before
-// it started: Codex's, matched in its transcripts by workspace and agent
-// identity.
-func (s *Server) captureSession(ctx context.Context, team, name string) (model.Session, error) {
-	session, err := s.store.GetSession(ctx, team, name, s.memberUser(ctx, team, name))
-	if err != nil || session.SessionID != "" || !capturesSession(session.Client) {
-		return session, err
-	}
-	rec, err := s.store.GetAgent(ctx, team, name)
-	if err != nil || rec.RunID != session.RunID {
-		return session, nil
-	}
-	started, err := time.Parse(time.RFC3339Nano, rec.StartedAt)
-	if err != nil {
-		return session, nil
-	}
-	var id string
-	switch session.Client {
-	case "codex":
-		root, err := cliHome("CODEX_HOME", ".codex")
-		if err != nil {
-			return session, err
-		}
-		id, err = agent.CaptureCodexSession(filepath.Join(root, "sessions"), session.Cwd, rec.AgentID, started)
-		if err != nil {
-			return session, err
-		}
-	}
-	if id == "" {
-		return session, nil
-	}
-	session.SessionID, session.Source = id, "transcript"
-	saved, err := s.store.SaveSession(ctx, session)
-	if err == nil {
-		if memoryErr := s.memoryFiles().RememberSession(model.MemoryIdentity{Team: saved.Team, Name: saved.Agent, User: saved.User}, saved); memoryErr != nil {
-			s.log.Warn("remember captured session", "err", memoryErr)
-		}
-	}
-	return saved, err
-}
-
-// capturesSession reports whether the daemon finds a client's session id in
-// its files, for CLIs that may not report it themselves.
-func capturesSession(client string) bool {
-	return client == "codex"
-}
-
-// cliHome is where a CLI keeps its state: the directory env names, or dir in
-// the daemon's home.
-func cliHome(env, dir string) (string, error) {
-	if root := os.Getenv(env); root != "" {
-		return root, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, dir), nil
-}
-
-// terminate stops an agent: it saves the session id, records the stop as
-// intended so keepalive does not restart it, ends the process and releases
-// the agent's tasks.
+// terminate stops an agent: it records the stop as intended so keepalive
+// does not restart it, ends the process and releases the agent's tasks.
 func (s *Server) terminate(ctx context.Context, team, name string) (model.AgentExit, error) {
 	a, err := s.store.GetAgent(ctx, team, name)
 	if err != nil {
 		return model.AgentExit{}, err
-	}
-	if _, err := s.captureSession(ctx, team, name); err != nil && store.KindOf(err) != store.KindNotFound {
-		s.log.Warn("capture session", "team", team, "agent", name, "err", err)
 	}
 	if _, err := s.store.RequestAgentStop(ctx, team, name, a.RunID); err != nil {
 		return model.AgentExit{}, err
@@ -192,12 +124,15 @@ func (s *Server) syncTeamCosts(ctx context.Context, team, only string) ([]model.
 		if only != "" && a.Name != only {
 			continue
 		}
-		session, err := s.captureSession(ctx, team, a.Name)
+		session, err := s.store.GetSession(ctx, team, a.Name, s.memberUser(ctx, team, a.Name))
 		if store.KindOf(err) == store.KindNotFound {
 			continue
 		}
 		if err != nil {
 			return nil, err
+		}
+		if session.SessionID == "" {
+			continue
 		}
 		t, ok, err := usage.Session(session.Client, session.SessionID)
 		if err != nil {

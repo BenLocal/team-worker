@@ -3,8 +3,10 @@ package runner
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/benlocal/team-worker/internal/client"
 	"github.com/benlocal/team-worker/internal/config"
@@ -156,6 +158,26 @@ func createWorkspaces(ctx context.Context, c *client.Client, planned []plannedWo
 		}
 	}
 	return rollback, nil
+}
+
+func prepareWorkspaceIndexes(ctx context.Context, planned []plannedWorkspace, cwd string) {
+	paths := []string{cwd}
+	if len(planned) > 0 {
+		paths = make([]string, 0, len(planned))
+		for _, p := range planned {
+			paths = append(paths, p.WorktreePath)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for _, path := range paths {
+		if ctx.Err() != nil {
+			break
+		}
+		if err := workspace.InitCodeGraph(ctx, path); err != nil {
+			slog.Default().Warn("prepare workspace CodeGraph index", "path", path, "err", err)
+		}
+	}
 }
 
 func workspacesOf(planned []plannedWorkspace) []model.Workspace {

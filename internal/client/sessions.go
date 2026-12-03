@@ -88,8 +88,8 @@ func (c *Client) TerminateAgent(ctx context.Context, team, name string) (model.A
 	return out, c.do(ctx, http.MethodPost, teamPath(team, "agents", name, "terminate"), nil, struct{}{}, &out)
 }
 
-// AgentScreen returns what an agent's terminal, or its subprocess log, shows
-// now, with lines more of scrollback.
+// AgentScreen returns the recent output of an agent's app-server stream or log
+// file, with lines more of scrollback.
 func (c *Client) AgentScreen(ctx context.Context, team, name string, lines int) (string, error) {
 	var out struct {
 		Screen string `json:"screen"`

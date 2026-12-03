@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/benlocal/team-worker/internal/agent/builtin"
 	"github.com/benlocal/team-worker/internal/profile"
 )
 
@@ -162,11 +161,7 @@ func (a *app) profileWizard(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	var clients []choice
-	for _, d := range builtin.Defs() {
-		clients = append(clients, choice{d.Name, d.Name})
-	}
-	client, err := q.choose("Client", clients)
+	client, err := q.choose("Client", []choice{{"codex", "codex"}})
 	if err != nil {
 		return err
 	}

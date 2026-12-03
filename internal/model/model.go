@@ -191,17 +191,15 @@ const (
 	AgentExited  AgentStatus = "exited"
 )
 
-// AgentActivity is what a running agent is doing, as its CLI hooks report.
+// AgentActivity is what a running app-server agent is doing.
 type AgentActivity string
 
 const (
-	// ActivityWorking: a turn is in progress; hooks hand it new messages.
+	// ActivityWorking: a turn is in progress.
 	ActivityWorking AgentActivity = "working"
-	// ActivityWaiting: the turn ended and the agent sits at its prompt, so
-	// only typing into its terminal can wake it.
+	// ActivityWaiting: the turn ended and the agent is idle waiting for the next turn.
 	ActivityWaiting AgentActivity = "waiting"
-	// ActivityBlocked: the agent asks the user something, e.g. a permission
-	// prompt; typing into its terminal would answer it.
+	// ActivityBlocked: the agent is waiting for user approval or input.
 	ActivityBlocked AgentActivity = "blocked"
 )
 
@@ -210,8 +208,8 @@ func (a AgentActivity) Valid() bool {
 	return a == ActivityWorking || a == ActivityWaiting || a == ActivityBlocked
 }
 
-// Agent is a spawned agent process. Target is the tmux pane id for the tmux
-// backend; PID is the pane's shell or the subprocess.
+// Agent is a spawned agent process. Target is the log path for app-server
+// agents; PID is the running process ID.
 type Agent struct {
 	Protocol      *ProtocolState `json:"protocol,omitempty"`
 	PreviousRunID string         `json:"previousRunId,omitempty"`
@@ -232,11 +230,11 @@ type Agent struct {
 	// Host is no longer written or read: every agent runs beside the daemon
 	// that started it. Older records keep the hostname they were started on.
 	Host string `json:"host,omitempty"`
-	// Nudge lets the daemon type a reminder into the agent's tmux pane when
-	// messages wait while the agent sits idle at its prompt.
+	// Nudge lets the daemon automatically deliver inbox messages and stall
+	// reminders to the agent over app-server.
 	Nudge bool `json:"nudge"`
-	// Activity is the last state the agent's hooks reported for this run,
-	// and ActivityAt when; empty when no hook has reported.
+	// Activity is the last state reported by app-server for this run,
+	// and ActivityAt when.
 	Activity   AgentActivity `json:"activity,omitempty"`
 	ActivityAt string        `json:"activityAt,omitempty"`
 	// Action is a short live description of what a working app-server agent

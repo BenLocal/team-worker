@@ -142,7 +142,7 @@ func (a *app) launchCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.StringVarP(&goal, "goal", "g", "", "Goal filled into the template's {goal}")
 	f.StringVarP(&teamName, "team", "t", "", "Team name (default: <template>-<random>)")
-	f.StringVarP(&backend, "backend", "b", "", "Override the template backend: app-server or subprocess")
+	f.StringVarP(&backend, "backend", "b", "", "Override the template backend (app-server)")
 	f.StringVar(&promptFile, "team-prompt-file", "", "Team instructions every agent receives in its first prompt")
 	f.StringVar(&cwd, "cwd", "", "Working directory for every agent (default: one workspace per agent)")
 	f.BoolP("workspace", "w", false, "Give every agent a git worktree (of --repo, else the current directory's repository)")

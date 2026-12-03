@@ -9,6 +9,13 @@ import (
 	"github.com/benlocal/team-worker/internal/model"
 )
 
+func TestBuildRejectsRemovedSubprocessBackend(t *testing.T) {
+	_, err := Build(Options{Backend: "subprocess", Command: []string{"sh"}})
+	if err == nil || !strings.Contains(err.Error(), "subprocess backend has been removed") {
+		t.Fatalf("want removed backend error, got %v", err)
+	}
+}
+
 func TestBuildRejectsTmuxAndSupportsAppServer(t *testing.T) {
 	dir := t.TempDir()
 	mockCodex := filepath.Join(dir, "codex")
@@ -24,17 +31,12 @@ func TestBuildRejectsTmuxAndSupportsAppServer(t *testing.T) {
 	built, err := Build(Options{
 		Backend: model.BackendAppServer,
 		Command: []string{"codex", "--model", "gpt-5"},
-		Team:    "demo",
-		Agent:   "alice",
-		Cwd:     dir,
 	})
 	if err != nil {
 		t.Fatalf("Build app-server failed: %v", err)
 	}
-	if len(built.Plan.Args) < 4 || built.Plan.Args[0] != "codex" || built.Plan.Args[1] != "app-server" {
-		t.Fatalf("unexpected Plan.Args: %v", built.Plan.Args)
+	if len(built.Args) < 4 || built.Args[0] != "codex" || built.Args[1] != "app-server" {
+		t.Fatalf("unexpected Plan.Args: %v", built.Args)
 	}
-	if _, err := built.Start(); err == nil || !strings.Contains(err.Error(), "app-server") {
-		t.Fatalf("expected Built.Start to direct callers to app-server manager, got %v", err)
-	}
+
 }

@@ -543,7 +543,7 @@ func (m *Manager) Context(id model.MemoryIdentity, run string, dry bool) (string
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n## Personal documents\n\nDirectory: %s\nThese documents remain at this absolute path when you change projects. Follow current user instructions and mandatory project rules before personal rules; report conflicts.\nKeep confirmed facts in MEMORY.md, dated logs in daily/, and lessons in notes/. Read older notes on demand. Never store credentials.\nUse team-worker memory read/search with your team, name and --user to retrieve files.\nAfter compaction, run team-worker memory context for your identity again if the executor has no restore hook.\n", dir)
+	fmt.Fprintf(&b, "\n## Personal documents\n\nDirectory: %s\nThese documents remain at this absolute path when you change projects. Follow current user instructions and mandatory project rules before personal rules; report conflicts.\nKeep confirmed facts in MEMORY.md, dated logs in daily/, and lessons in notes/. Read older notes on demand. Never store credentials.\nUse team-worker memory read/search with your team, name and --user to retrieve files.\nAfter compaction, run team-worker memory context for your identity again to reload personal rules.\n", dir)
 
 	for _, p := range []string{"AGENTS.md", "MEMORY.md"} {
 		for _, doc := range docs {

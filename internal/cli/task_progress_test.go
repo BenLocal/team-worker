@@ -50,43 +50,6 @@ func TestTaskProgressAndGoalCommands(t *testing.T) {
 	}
 }
 
-func TestStopHookAllowsRegisteredWaitWithoutIdleNotice(t *testing.T) {
-	h, ctx := newHookTeam(t)
-	var task model.Task
-	h.json(&task, "task", "create", "demo", "Await observation", "--owner", "alice")
-	cp, err := h.api.CreateCheckpoint(ctx, "demo", store.CreateCheckpointInput{
-		TaskID: task.ID, Key: "obs-1", DueAt: time.Now().Add(time.Hour), ResultDueAt: time.Now().Add(2 * time.Hour),
-		AckTimeoutSeconds: 300, EscalateAfterSeconds: 600, Action: "Observe", ExpectedEvidence: "Log", Caller: "alice",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := model.TaskProgress{Key: "wait", Summary: "Ready", State: "waiting", Reason: "Scheduled window", NextAction: "Observe", CheckpointID: cp.ID}
-	if _, err = h.api.UpdateTask(ctx, "demo", task.ID, store.UpdateTaskInput{Progress: &p}); err != nil {
-		t.Fatal(err)
-	}
-	_, out := h.hook(`{}`, "stop", "--team", "demo", "--agent", "alice", "--wait", "0")
-	if strings.TrimSpace(out) != "" {
-		t.Fatalf("valid wait forced another turn: %s", out)
-	}
-	msgs, err := h.api.Peek(ctx, "demo", "leader", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, msg := range msgs {
-		if msg.Type == "idle" {
-			t.Fatalf("waiting worker reported as having no tasks: %+v", msg)
-		}
-	}
-	if _, err = h.api.UpdateCheckpoint(ctx, "demo", cp.ID, store.CheckpointUpdateInput{Action: "cancel", Reason: "Window canceled", Caller: "alice"}); err != nil {
-		t.Fatal(err)
-	}
-	res, _ := h.hook(`{}`, "stop", "--team", "demo", "--agent", "alice", "--wait", "0")
-	if res.Decision != "block" || !strings.Contains(res.Reason, task.ID) {
-		t.Fatalf("resolved wait did not require follow-up: %+v", res)
-	}
-}
-
 func TestWaitReviewCommandsAndScopeChanges(t *testing.T) {
 	h := newHarness(t)
 	h.run("team", "spawn-team", "--no-start", "demo")

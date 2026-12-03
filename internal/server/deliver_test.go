@@ -15,20 +15,20 @@ import (
 	"github.com/benlocal/team-worker/internal/store"
 )
 
-// pastePane records what the Deliverer pastes; goroutines write to it.
-type pastePane struct {
+// deliverySink records what the Deliverer sends; goroutines write to it.
+type deliverySink struct {
 	mu    sync.Mutex
 	texts []string
 	dead  bool
 }
 
-func (p *pastePane) pasted() []string {
+func (p *deliverySink) sent() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]string(nil), p.texts...)
 }
 
-func newDeliverFixture(t *testing.T) (*Deliverer, *store.Store, *pastePane, *time.Time) {
+func newDeliverFixture(t *testing.T) (*Deliverer, *store.Store, *deliverySink, *time.Time) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "d.db"))
 	if err != nil {
@@ -50,22 +50,23 @@ func newDeliverFixture(t *testing.T) (*Deliverer, *store.Store, *pastePane, *tim
 		Command: []string{"codex"}}); err != nil {
 		t.Fatal(err)
 	}
-	pane := &pastePane{}
+	sink := &deliverySink{}
 	now := time.Now().Add(time.Minute)
 	d := NewDeliverer(st, hub, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d.CoalesceWindow = 0
 	d.Send = func(_ context.Context, _ model.Agent, text string) error {
-		pane.mu.Lock()
-		defer pane.mu.Unlock()
-		pane.texts = append(pane.texts, text)
+		sink.mu.Lock()
+		defer sink.mu.Unlock()
+		sink.texts = append(sink.texts, text)
 		return nil
 	}
 	d.Alive = func(model.Agent) bool {
-		pane.mu.Lock()
-		defer pane.mu.Unlock()
-		return !pane.dead
+		sink.mu.Lock()
+		defer sink.mu.Unlock()
+		return !sink.dead
 	}
 	d.Now = func() time.Time { return now }
-	return d, st, pane, &now
+	return d, st, sink, &now
 }
 
 func alice(t *testing.T, st *store.Store) model.Agent {
@@ -77,9 +78,14 @@ func alice(t *testing.T, st *store.Store) model.Agent {
 	return a
 }
 
-func send(t *testing.T, st *store.Store, from, content string) {
+func sendMsg(t *testing.T, st *store.Store, from, content string) {
 	t.Helper()
-	if _, err := st.Send(context.Background(), "demo", store.SendInput{From: from, To: "alice", Content: content}); err != nil {
+	sendMsgType(t, st, from, "message", content)
+}
+
+func sendMsgType(t *testing.T, st *store.Store, from string, msgType model.MessageType, content string) {
+	t.Helper()
+	if _, err := st.Send(context.Background(), "demo", store.SendInput{From: from, To: "alice", Type: msgType, Content: content}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -93,72 +99,87 @@ func unread(t *testing.T, st *store.Store) int {
 	return len(msgs)
 }
 
-func TestDeliverPastesTheMessagesAndTakesThem(t *testing.T) {
-	d, st, pane, _ := newDeliverFixture(t)
-	send(t, st, "leader", "first task")
-	send(t, st, "bob", "a question")
-	last := map[string]time.Time{}
-	if retry := d.deliver(context.Background(), alice(t, st), last); retry != 0 {
-		t.Fatalf("nothing is held back, but retry in %s", retry)
-	}
-	got := pane.pasted()
-	if len(got) != 1 || !strings.Contains(got[0], "first task") || !strings.Contains(got[0], "a question") {
-		t.Fatalf("want one paste with both messages, got %q", got)
-	}
-	if n := unread(t, st); n != 0 {
-		t.Fatalf("pasted messages must leave the inbox, %d left", n)
-	}
-}
-
-func TestDeliverThrottlesEachSender(t *testing.T) {
-	d, st, pane, now := newDeliverFixture(t)
-	ctx := context.Background()
-	last := map[string]time.Time{}
-	send(t, st, "leader", "one")
-	d.deliver(ctx, alice(t, st), last)
-
-	*now = now.Add(10 * time.Second)
-	send(t, st, "leader", "two")
-	if retry := d.deliver(ctx, alice(t, st), last); retry != 20*time.Second {
-		t.Fatalf("leader's next paste is due in 20s, got retry %s", retry)
-	}
-	if len(pane.pasted()) != 1 || unread(t, st) != 1 {
-		t.Fatalf("a throttled message waits in the inbox: pasted %q", pane.pasted())
-	}
-
-	// Another sender's message is due at once and takes the waiting one along.
-	send(t, st, "bob", "three")
-	d.deliver(ctx, alice(t, st), last)
-	got := pane.pasted()
-	if len(got) != 2 || !strings.Contains(got[1], "two") || !strings.Contains(got[1], "three") || unread(t, st) != 0 {
-		t.Fatalf("want the held message pasted with bob's, got %q", got)
-	}
-}
-
-func TestDeliverWaitsForStartupAndLivePane(t *testing.T) {
-	d, st, pane, now := newDeliverFixture(t)
-	ctx := context.Background()
-	send(t, st, "leader", "hi")
+func TestDeliverSendsMessagesImmediatelyWithoutStartupWait(t *testing.T) {
+	d, st, sink, now := newDeliverFixture(t)
 	started, err := time.Parse(time.RFC3339Nano, alice(t, st).StartedAt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	*now = started.Add(5 * time.Second)
-	if retry := d.deliver(ctx, alice(t, st), map[string]time.Time{}); retry != 10*time.Second || len(pane.pasted()) != 0 {
-		t.Fatalf("an agent 5s old waits 10s more: retry %s, pasted %q", retry, pane.pasted())
+	// Right after start, ready app-server agents receive messages immediately.
+	*now = started.Add(100 * time.Millisecond)
+	sendMsg(t, st, "leader", "first task")
+	sendMsg(t, st, "bob", "a question")
+	var state deliveryState
+	if retry := d.deliver(context.Background(), alice(t, st), &state); retry != 0 {
+		t.Fatalf("nothing is held back, but retry in %s", retry)
 	}
-
-	*now = started.Add(time.Minute)
-	pane.dead = true
-	if retry := d.deliver(ctx, alice(t, st), map[string]time.Time{}); retry != time.Second || unread(t, st) != 1 {
-		t.Fatalf("messages for a dead pane stay in the inbox: retry %s, unread %d", retry, unread(t, st))
+	got := sink.sent()
+	if len(got) != 1 || !strings.Contains(got[0], "first task") || !strings.Contains(got[0], "a question") {
+		t.Fatalf("want one delivery with both messages, got %q", got)
+	}
+	if n := unread(t, st); n != 0 {
+		t.Fatalf("delivered messages must leave the inbox, %d left", n)
 	}
 }
 
-func TestDeliverWatchesEachTypingAgentAndPastesOnArrival(t *testing.T) {
-	d, st, pane, _ := newDeliverFixture(t)
+func TestDeliverCoalescesBurstWithoutLongSenderThrottle(t *testing.T) {
+	d, st, sink, now := newDeliverFixture(t)
+	d.CoalesceWindow = 500 * time.Millisecond
 	ctx := context.Background()
-	// bob forbids typing, so he gets no goroutine.
+	var state deliveryState
+
+	sendMsg(t, st, "leader", "part one")
+	if retry := d.deliver(ctx, alice(t, st), &state); retry != 500*time.Millisecond {
+		t.Fatalf("want 500ms coalesce wait, got %s", retry)
+	}
+	if len(sink.sent()) != 0 || unread(t, st) != 1 {
+		t.Fatalf("message should wait inside coalesce window: sent %q", sink.sent())
+	}
+
+	*now = now.Add(200 * time.Millisecond)
+	sendMsg(t, st, "leader", "part two")
+	if retry := d.deliver(ctx, alice(t, st), &state); retry != 300*time.Millisecond {
+		t.Fatalf("want 300ms remaining in coalesce window, got %s", retry)
+	}
+
+	*now = now.Add(300 * time.Millisecond)
+	if retry := d.deliver(ctx, alice(t, st), &state); retry != 0 {
+		t.Fatalf("want immediate flush after coalesce window, got retry %s", retry)
+	}
+	got := sink.sent()
+	if len(got) != 1 || !strings.Contains(got[0], "part one") || !strings.Contains(got[0], "part two") || unread(t, st) != 0 {
+		t.Fatalf("want coalesced delivery of both messages, got %q", got)
+	}
+
+	// Follow-up from the same sender 1s later is not blocked by a 30s throttle.
+	*now = now.Add(time.Second)
+	sendMsg(t, st, "leader", "follow up")
+	if retry := d.deliver(ctx, alice(t, st), &state); retry != 500*time.Millisecond {
+		t.Fatalf("want new 500ms coalesce window, got %s", retry)
+	}
+	*now = now.Add(500 * time.Millisecond)
+	d.deliver(ctx, alice(t, st), &state)
+	if got := sink.sent(); len(got) != 2 || !strings.Contains(got[1], "follow up") {
+		t.Fatalf("same-sender follow-up was delayed: %q", got)
+	}
+}
+
+func TestDeliverWaitsForLiveAppServer(t *testing.T) {
+	d, st, sink, _ := newDeliverFixture(t)
+	sendMsg(t, st, "leader", "hi")
+	sink.dead = true
+	var state deliveryState
+	if retry := d.deliver(context.Background(), alice(t, st), &state); retry != time.Second || unread(t, st) != 1 {
+		t.Fatalf("messages for an offline app-server stay in the inbox: retry %s, unread %d", retry, unread(t, st))
+	}
+}
+
+func TestDeliverWatchesEachAgentAndSendsOnArrival(t *testing.T) {
+	d, st, sink, _ := newDeliverFixture(t)
+	d.CoalesceWindow = 20 * time.Millisecond
+	d.Now = time.Now
+	ctx := context.Background()
+	// bob has Nudge=false, so he gets no goroutine.
 	if _, err := st.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "bob", Backend: model.BackendAppServer, Target: "/tmp/bob.log"}); err != nil {
 		t.Fatal(err)
 	}
@@ -176,12 +197,12 @@ func TestDeliverWatchesEachTypingAgentAndPastesOnArrival(t *testing.T) {
 		t.Fatalf("want one goroutine, for alice: %v", got)
 	}
 
-	send(t, st, "leader", "new task")
-	for len(pane.pasted()) == 0 && time.Now().Before(deadline) {
+	sendMsg(t, st, "leader", "new task")
+	for len(sink.sent()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if got := pane.pasted(); len(got) != 1 || !strings.Contains(got[0], "new task") {
-		t.Fatalf("the message should be pasted as it arrives: %q", got)
+	if got := sink.sent(); len(got) != 1 || !strings.Contains(got[0], "new task") {
+		t.Fatalf("the message should be delivered on arrival: %q", got)
 	}
 	cancel()
 	select {
@@ -202,49 +223,84 @@ func (d *Deliverer) workersSnapshot() []string {
 	return keys
 }
 
-func TestDeliverLeavesWorkingAndBlockedAgentsAlone(t *testing.T) {
-	d, st, pane, _ := newDeliverFixture(t)
+func TestDeliverSteersWorkingOnlyForUrgentMessagesAndSkipsBlocked(t *testing.T) {
+	d, st, sink, _ := newDeliverFixture(t)
 	ctx := context.Background()
-	send(t, st, "leader", "hi")
-	for _, act := range []model.AgentActivity{model.ActivityWorking, model.ActivityBlocked, model.ActivityWaiting} {
-		if _, err := st.SetAgentActivity(ctx, "demo", "alice", "", act); err != nil {
-			t.Fatal(err)
-		}
-		d.deliver(ctx, alice(t, st), map[string]time.Time{})
-		// Typing into a question or permission prompt would answer it.
-		want := 0
-		if act == model.ActivityWaiting {
-			want = 1
-		}
-		if got := pane.pasted(); len(got) != want {
-			t.Fatalf("%s: pasted %q", act, got)
-		}
+	var state deliveryState
+
+	// Ordinary peer message waits while alice is working.
+	if _, err := st.SetAgentActivity(ctx, "demo", "alice", "", model.ActivityWorking); err != nil {
+		t.Fatal(err)
+	}
+	sendMsg(t, st, "bob", "status update")
+	d.deliver(ctx, alice(t, st), &state)
+	if got := sink.sent(); len(got) != 0 || unread(t, st) != 1 {
+		t.Fatalf("peer message should wait for working agent to finish: sent %q, unread %d", got, unread(t, st))
+	}
+
+	// Blocked agent never receives messages, even from leader.
+	if _, err := st.SetAgentActivity(ctx, "demo", "alice", "", model.ActivityBlocked); err != nil {
+		t.Fatal(err)
+	}
+	sendMsg(t, st, "leader", "urgent pivot")
+	d.deliver(ctx, alice(t, st), &state)
+	if got := sink.sent(); len(got) != 0 || unread(t, st) != 2 {
+		t.Fatalf("blocked agent must not receive deliveries: sent %q, unread %d", got, unread(t, st))
+	}
+
+	// Working agent receives urgent messages (leader/operator/shutdown/system) via steer.
+	if _, err := st.SetAgentActivity(ctx, "demo", "alice", "", model.ActivityWorking); err != nil {
+		t.Fatal(err)
+	}
+	d.deliver(ctx, alice(t, st), &state)
+	if got := sink.sent(); len(got) != 1 || !strings.Contains(got[0], "status update") || !strings.Contains(got[0], "urgent pivot") || unread(t, st) != 0 {
+		t.Fatalf("urgent message should steer working agent with FIFO batch: sent %q, unread %d", got, unread(t, st))
+	}
+
+	// Shutdown requests from any sender also steer a working agent immediately.
+	sendMsgType(t, st, "bob", "shutdown_request", "wrap up")
+	d.deliver(ctx, alice(t, st), &state)
+	if got := sink.sent(); len(got) != 2 || !strings.Contains(got[1], "wrap up") {
+		t.Fatalf("shutdown_request should steer working agent: %q", got)
+	}
+
+	// Operator messages also steer a working agent immediately.
+	sendMsg(t, st, store.OperatorInbox, "stop deployment")
+	d.deliver(ctx, alice(t, st), &state)
+	if got := sink.sent(); len(got) != 3 || !strings.Contains(got[2], "stop deployment") {
+		t.Fatalf("operator message should steer working agent: %q", got)
 	}
 }
 
-func TestDeliverKeepsMessagesWhenThePasteFails(t *testing.T) {
-	d, st, pane, now := newDeliverFixture(t)
+func TestDeliverBacksOffAndKeepsOrderWhenSendFails(t *testing.T) {
+	d, st, sink, now := newDeliverFixture(t)
 	ctx := context.Background()
-	send(t, st, "leader", "first")
-	send(t, st, "bob", "second")
+	sendMsg(t, st, "leader", "first")
+	sendMsg(t, st, "bob", "second")
 	sendFn := d.Send
 	d.Send = func(context.Context, model.Agent, string) error { return errors.New("app-server went away") }
-	last := map[string]time.Time{}
-	// The senders count as tried, so a failing agent is not hammered.
-	if retry := d.deliver(ctx, alice(t, st), last); retry != d.Throttle {
-		t.Fatalf("retry after a failed delivery: %s, want %s", retry, d.Throttle)
+	var state deliveryState
+
+	if retry := d.deliver(ctx, alice(t, st), &state); retry != d.RetryBackoff {
+		t.Fatalf("retry after failed delivery: %s, want %s", retry, d.RetryBackoff)
 	}
 	if n := unread(t, st); n != 2 {
-		t.Fatalf("a failed delivery must leave the messages in the inbox, %d left", n)
+		t.Fatalf("failed delivery must leave messages in the inbox, %d left", n)
 	}
-	send(t, st, "leader", "third")
+	sendMsg(t, st, "leader", "third")
 
+	// Before RetryBackoff expires, do not hammer the failing agent.
+	*now = now.Add(2 * time.Second)
 	d.Send = sendFn
-	*now = now.Add(d.Throttle)
-	d.deliver(ctx, alice(t, st), last)
-	got := pane.pasted()
+	if retry := d.deliver(ctx, alice(t, st), &state); retry != d.RetryBackoff-2*time.Second || len(sink.sent()) != 0 {
+		t.Fatalf("expected remaining backoff %s, got %s (sent %q)", d.RetryBackoff-2*time.Second, retry, sink.sent())
+	}
+
+	*now = now.Add(d.RetryBackoff - 2*time.Second)
+	d.deliver(ctx, alice(t, st), &state)
+	got := sink.sent()
 	if len(got) != 1 || unread(t, st) != 0 {
-		t.Fatalf("want one paste emptying the inbox, got %q", got)
+		t.Fatalf("want one delivery emptying the inbox, got %q", got)
 	}
 	first, second, third := strings.Index(got[0], "first"), strings.Index(got[0], "second"), strings.Index(got[0], "third")
 	if first < 0 || first > second || second > third {

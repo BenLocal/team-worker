@@ -45,9 +45,11 @@ func TestMemoryCLIRecreationAndVersionChecks(t *testing.T) {
 	}
 }
 
-func TestPersonalRulesReloadAtHookBoundaries(t *testing.T) {
-	h, ctx := newHookTeam(t)
-	t.Setenv("TEAM_WORKER_RUN_ID", "example-run")
+func TestPersonalRulesReloadViaMemoryAPI(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.run("team", "spawn-team", "--no-start", "demo")
+	h.run("team", "add-member", "demo", "alice")
 	if _, err := h.api.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "alice", RunID: "example-run", Backend: "subprocess", PID: os.Getpid()}); err != nil {
 		t.Fatal(err)
 	}
@@ -64,9 +66,9 @@ func TestPersonalRulesReloadAtHookBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	initial, _ := h.hook(`{"source":"resume"}`, "session-start", "--team", "demo", "--agent", "alice")
-	if !strings.Contains(initial.Specific.Context, "RULE_A") {
-		t.Fatal(initial)
+	initial, err := h.api.Memory(ctx, id, "context", model.MemoryRequest{RunID: "example-run"})
+	if err != nil || !strings.Contains(initial.Context, "RULE_A") {
+		t.Fatalf("initial memory context: %+v err=%v", initial, err)
 	}
 	status, err := h.api.Memory(ctx, id, "status", model.MemoryRequest{})
 	if err != nil {
@@ -75,17 +77,17 @@ func TestPersonalRulesReloadAtHookBoundaries(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(status.Status.Directory, "AGENTS.md"), []byte("# Rules\nUse marker RULE_B.\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	updated, _ := h.hook(`{}`, "prompt-submit", "--team", "demo", "--agent", "alice")
-	if !strings.Contains(updated.Specific.Context, "RULE_B") || strings.Contains(updated.Specific.Context, "RULE_A") {
-		t.Fatal(updated)
+	updated, err := h.api.Memory(ctx, id, "updates", model.MemoryRequest{RunID: "example-run"})
+	if err != nil || !strings.Contains(updated.Context, "RULE_B") || strings.Contains(updated.Context, "RULE_A") {
+		t.Fatalf("updated memory context: %+v err=%v", updated, err)
 	}
-	unchanged, _ := h.hook(`{}`, "prompt-submit", "--team", "demo", "--agent", "alice")
-	if unchanged.Specific.Context != "" {
-		t.Fatal("unchanged rules injected repeatedly")
+	unchanged, err := h.api.Memory(ctx, id, "updates", model.MemoryRequest{RunID: "example-run"})
+	if err != nil || unchanged.Context != "" {
+		t.Fatalf("unchanged rules injected repeatedly: %+v err=%v", unchanged, err)
 	}
-	compacted, _ := h.hook(`{"source":"compact"}`, "session-start", "--team", "demo", "--agent", "alice")
-	if !strings.Contains(compacted.Specific.Context, "RULE_B") {
-		t.Fatal(compacted)
+	compacted, err := h.api.Memory(ctx, id, "context", model.MemoryRequest{RunID: "example-run"})
+	if err != nil || !strings.Contains(compacted.Context, "RULE_B") {
+		t.Fatalf("full reload missing RULE_B: %+v err=%v", compacted, err)
 	}
 }
 
@@ -102,7 +104,10 @@ func TestMemoryDryRunDoesNotCreateProfile(t *testing.T) {
 }
 
 func TestRejectedSpawnKeepsCurrentMemoryRun(t *testing.T) {
-	h, ctx := newHookTeam(t)
+	h := newHarness(t)
+	ctx := context.Background()
+	h.run("team", "spawn-team", "--no-start", "demo")
+	h.run("team", "add-member", "demo", "alice")
 	id := model.MemoryIdentity{Team: "demo", Name: "alice"}
 	if _, err := h.api.RegisterAgent(ctx, model.Agent{Team: "demo", Name: "alice", RunID: "current-run", Backend: "subprocess", PID: os.Getpid()}); err != nil {
 		t.Fatal(err)
@@ -110,7 +115,7 @@ func TestRejectedSpawnKeepsCurrentMemoryRun(t *testing.T) {
 	if _, err := h.api.Memory(ctx, id, "prepare", model.MemoryRequest{RunID: "current-run"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := h.run("spawn", "subprocess", "--team", "demo", "--agent-name", "alice", "--cwd", t.TempDir(), "--", "sh"); ok {
+	if _, ok := h.run("spawn", "--team", "demo", "--agent-name", "alice", "--cwd", t.TempDir(), "--", "codex"); ok {
 		t.Fatal("running member was replaced without authorization")
 	}
 	status, err := h.api.Memory(ctx, id, "status", model.MemoryRequest{})

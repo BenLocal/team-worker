@@ -23,7 +23,7 @@ team-worker launch my-team -g "目标"  # 创建团队并启动
 name = "my-team"              # 可省略，默认取文件名
 description = "一句话说明"
 command = ["codex"]           # 所有 Agent 默认使用的 CLI，默认 ["codex"]
-backend = "app-server"        # app-server 或 subprocess，默认 app-server
+backend = "app-server"        # 可省略，使用 Codex app-server
 repos = ["/srv/app"]          # 可选，git 仓库（daemon 机器上的路径）：每个 Agent 一个 worktree，也作为团队的默认仓库
 
 [template.env]                # 可选，所有 Agent 共用的环境变量，值里可以用 ${NAME}

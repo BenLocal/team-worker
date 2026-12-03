@@ -283,7 +283,7 @@ func assistantCLI(dataDir, socket string) func(context.Context, []string) ([]byt
 	return func(ctx context.Context, args []string) ([]byte, error) {
 		timeout := 10 * time.Second
 		if len(args) >= 2 && args[0] == "team" && args[1] == "spawn-team" {
-			// Starting a tmux agent can wait up to 20 seconds for its terminal.
+			// Starting a team leader app-server can take several seconds to initialize.
 			timeout = time.Minute
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)

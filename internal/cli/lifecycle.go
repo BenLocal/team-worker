@@ -1,11 +1,11 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"strings"
 	"time"
 
@@ -18,47 +18,10 @@ import (
 )
 
 func (a *app) lifecycleCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "lifecycle", Short: "Agent exit, idle and shutdown signals"}
-	cmd.AddCommand(a.onExitCmd(), a.idleCmd(), a.requestShutdownCmd(), a.superviseCmd(), a.checkZombiesCmd(),
+	cmd := &cobra.Command{Use: "lifecycle", Short: "Agent idle and shutdown signals"}
+	cmd.AddCommand(a.idleCmd(), a.requestShutdownCmd(), a.checkZombiesCmd(),
 		a.shutdownReplyCmd("approve-shutdown", "shutdown_approved", "Approve a shutdown request, then exit"),
 		a.shutdownReplyCmd("reject-shutdown", "shutdown_rejected", "Reject a shutdown request and keep working"))
-	return cmd
-}
-
-func (a *app) onExitCmd() *cobra.Command {
-	var team, agent, runID string
-	var code int
-	cmd := &cobra.Command{
-		Use:   "on-exit",
-		Short: "Record an agent's exit (run automatically by spawn)",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			// The daemon reads the session files: it saves a Codex session id
-			// and records the session's token usage before the exit.
-			if _, err := a.client().SyncCosts(cmd.Context(), team, agent); err != nil {
-				fmt.Fprintf(a.errOut, "record session usage: %v\n", err)
-			}
-			// Retried while team-workerd restarts: a lost exit leaves the
-			// agent recorded as running until the reaper calls it interrupted.
-			var res model.AgentExit
-			if err := a.retryDaemon(cmd.Context(), "record exit", func() (err error) {
-				res, err = a.client().AgentExitedRun(cmd.Context(), team, agent, runID, code)
-				return err
-			}); err != nil {
-				return a.fail(err)
-			}
-			a.emit(res, func(w io.Writer) {
-				fmt.Fprintf(w, "Agent '%s' exited; %d task(s) returned to pending\n", agent, len(res.Released))
-			})
-			return nil
-		},
-	}
-	cmd.Flags().StringVarP(&team, "team", "t", "", "Team name")
-	cmd.Flags().StringVarP(&agent, "agent", "n", "", "Agent name")
-	cmd.Flags().StringVar(&runID, "run-id", os.Getenv("TEAM_WORKER_RUN_ID"), "Agent run id")
-	cmd.Flags().IntVar(&code, "code", 0, "Agent exit code")
-	cmd.MarkFlagRequired("team")
-	cmd.MarkFlagRequired("agent")
 	return cmd
 }
 
@@ -276,7 +239,7 @@ func (a *app) agentTranscriptCmd() *cobra.Command {
 }
 
 // zombie is an agent that has run longer than --max-hours; field names
-// follow ClawTeam, with the activity its hooks last reported added.
+// follow ClawTeam, with the last reported app-server activity added.
 type zombie struct {
 	AgentName    string  `json:"agent_name"`
 	PID          int     `json:"pid"`
@@ -294,9 +257,9 @@ func (a *app) checkZombiesCmd() *cobra.Command {
 		Use:   "check-zombies [TEAM]",
 		Short: "Warn about agents whose current run has lasted longer than --max-hours",
 		Long: "Lists agents whose process is alive and whose current run started more than --max-hours\n" +
-			"ago, with the activity their hooks last reported. Exits 1 when it finds any. Agents\n" +
-			"that sit at their prompt with a task in progress are handled by the daemon's stuck\n" +
-			"check; this catches agents that keep running without finishing.",
+			"ago, with the last reported app-server activity. Exits 1 when it finds any. Agents\n" +
+			"that sit waiting with a task in progress are handled by the daemon's stuck check;\n" +
+			"this catches agents that keep running without finishing.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
@@ -369,4 +332,15 @@ func findZombies(agents []model.Agent, maxHours float64, now time.Time) []zombie
 		})
 	}
 	return out
+}
+
+func waitRetry(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }

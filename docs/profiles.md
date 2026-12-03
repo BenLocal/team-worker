@@ -24,6 +24,6 @@ team-worker agent resume my-team alice --profile codex-openrouter   # 续接时�
 
 ## 交互式创建
 
-`team-worker profile wizard` 一步步问着生成运行配置，流程与 ClawTeam 相同：选快速或高级模式，选 CLI（内置适配器），选一个支持该 CLI 的预设或自定义端点，起名字；快速模式下沿用预设的推荐值，可以选择再改模型、端点和 Key 变量；高级模式还能改命令、额外参数、`env` 和 `env_map`。保存前显示预览，同名配置已存在时先确认是否覆盖。保存后问要不要跑一次 `profile test`。
+`team-worker profile wizard` 一步步问着生成运行配置，流程与 ClawTeam 相同：选快速或高级模式，选 CLI（`codex`），选一个支持该 CLI 的预设或自定义端点，起名字；快速模式下沿用预设的推荐值，可以选择再改模型、端点和 Key 变量；高级模式还能改命令、额外参数、`env` 和 `env_map`。保存前显示预览，同名配置已存在时先确认是否覆盖。保存后问要不要跑一次 `profile test`。
 
 问答逐行进行：菜单输入编号（直接回车选第一项），方括号里是默认值，回车沿用，列表类的问题输入 `-` 清空。提问写到 stderr，`--json` 时 stdout 只输出结果。输入结束（比如 Ctrl+D）时放弃，不保存。

@@ -57,7 +57,7 @@
 
 ## Code search
 
-- To find definitions, callers or implementation entry points, run `codegraph status` in the target repository. If it is indexed, prefer the CodeGraph MCP tool `codegraph_explore` for that repository. If the index or tool is unavailable, note the gap and start with a scoped search.
+- To find definitions, callers or implementation entry points, choose the target repository checkout. Run `codegraph status` there to check its index. For an indexed checkout, prefer the MCP tool `codegraph_explore` and pass the checkout's absolute path as `projectPath`. For a session with multiple repositories, query each checkout separately. If only the MCP tool is unavailable, use `codegraph explore --path <checkout> "<query>"`. If the checkout has no index, start with a scoped search.
 - Use `rg` for text and `fd` for filenames. Start with the relevant directory and file types, then widen the search as needed. When you need both examples and a file count, collect the `rg -l` results once and use the same list for both.
 
 ## Waiting and background work
@@ -190,8 +190,7 @@ Use the skill when its description applies. The Git snapshot reference is includ
 ## Worker Loop Protocol
 
 - After finishing your current task batch, re-check `team-worker task list {{.Team}} --owner {{.AgentName}}` and continue any owned, startable work before waiting.
-- When no startable work remains, wait for new instructions with `team-worker inbox receive {{.Team}} --wait 60`. New messages and tasks may also be handed to you automatically when you finish a turn; handle them the same way.
-- If there is no work, notify the leader once with `team-worker lifecycle idle {{.Team}}` and keep checking for new work; do not repeat the notice while you stay idle.
+- When no startable work remains, notify the leader once with `team-worker lifecycle idle {{.Team}}` (do not repeat the notice while you stay idle) and end your turn to stand by. New messages and tasks are delivered automatically to wake you; do not poll with `inbox receive --wait`.
 - For ongoing monitoring or long-running checks, follow the waiting and background work rules. Keep responsibility for checkpoints and report actual observations; starting a background job alone does not complete the task.
 - When the leader sends a shutdown_request, finish or hand back your current task, report its state to the leader, then run
   `team-worker lifecycle approve-shutdown {{.Team}} <request-id>` and exit.

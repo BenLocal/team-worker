@@ -13,10 +13,12 @@ import (
 )
 
 // Deliverer runs one goroutine per running app-server agent on this machine.
-// Each takes the agent's new messages as soon as they reach its inbox and
-// delivers them to the agent's Codex app-server thread. An agent currently
-// working or blocked waits until its turn finishes (which updates activity to
-// waiting and wakes this watcher).
+// Each delivers unread inbox messages to the agent's Codex app-server thread:
+// idle agents receive messages after a short CoalesceWindow burst debounce,
+// while working agents receive urgent messages (shutdown requests, leader,
+// operator, or system alerts) immediately via turn/steer and wait for turn
+// completion before delivering ordinary peer messages. Blocked agents wait
+// until they leave the blocked state.
 type Deliverer struct {
 	Store *store.Store
 	Hub   *Hub
@@ -25,14 +27,19 @@ type Deliverer struct {
 	Send  func(ctx context.Context, a model.Agent, text string) error
 	Alive func(a model.Agent) bool
 	Now   func() time.Time
-	// Throttle separates deliveries of one sender's messages. StartupGrace
-	// keeps deliveries away from an agent still running its initial prompt.
-	Throttle     time.Duration
-	StartupGrace time.Duration
+	// CoalesceWindow batches messages arriving in a short burst into one
+	// delivery. RetryBackoff separates retries after a failed Send call.
+	CoalesceWindow time.Duration
+	RetryBackoff   time.Duration
 
 	mu      sync.Mutex
 	workers map[string]context.CancelFunc
 	wg      sync.WaitGroup
+}
+
+type deliveryState struct {
+	batchSince time.Time
+	retryAfter time.Time
 }
 
 func NewDeliverer(st *store.Store, hub *Hub, mgr *appserver.Manager, log *slog.Logger) *Deliverer {
@@ -49,10 +56,10 @@ func NewDeliverer(st *store.Store, hub *Hub, mgr *appserver.Manager, log *slog.L
 		Alive: func(a model.Agent) bool {
 			return mgr != nil && mgr.Alive(a.Team+"/"+a.Name, a.RunID)
 		},
-		Now:          time.Now,
-		Throttle:     30 * time.Second,
-		StartupGrace: 15 * time.Second,
-		workers:      map[string]context.CancelFunc{},
+		Now:            time.Now,
+		CoalesceWindow: 500 * time.Millisecond,
+		RetryBackoff:   5 * time.Second,
+		workers:        map[string]context.CancelFunc{},
 	}
 }
 
@@ -124,16 +131,16 @@ func (d *Deliverer) Sync(ctx context.Context) {
 }
 
 // watch delivers one agent run's messages whenever the store changes, and
-// again when messages held back by the throttle or the startup grace are due.
+// again when a coalesce window or retry backoff expires.
 func (d *Deliverer) watch(ctx context.Context, a model.Agent) {
-	last := map[string]time.Time{}
+	var st deliveryState
 	for {
 		// Taken before reading the inbox, so a message sent meanwhile wakes us.
 		var changed <-chan struct{}
 		if d.Hub != nil {
 			changed, _ = d.Hub.Changed()
 		}
-		retry := d.deliver(ctx, a, last)
+		retry := d.deliver(ctx, a, &st)
 		if d.Hub == nil && retry == 0 {
 			retry = DeliverInterval
 		}
@@ -157,50 +164,80 @@ func (d *Deliverer) watch(ctx context.Context, a model.Agent) {
 	}
 }
 
+// hasUrgentMessage reports whether waiting contains any message that should
+// interrupt a working agent via turn/steer rather than waiting for turn end.
+func (d *Deliverer) hasUrgentMessage(ctx context.Context, a model.Agent, waiting []model.Message) bool {
+	for _, m := range waiting {
+		if m.Type == "shutdown_request" || m.From == store.OperatorInbox || m.From == "team-worker" {
+			return true
+		}
+	}
+	leader, err := d.Store.Leader(ctx, a.Team)
+	if err != nil || leader.Name == "" || leader.Name == a.Name {
+		return false
+	}
+	for _, m := range waiting {
+		if m.From == leader.Name {
+			return true
+		}
+	}
+	return false
+}
+
 // deliver sends a's due messages and returns when to look again for messages
-// it held back; 0 means on the next change only.
-func (d *Deliverer) deliver(ctx context.Context, run model.Agent, last map[string]time.Time) time.Duration {
+// held back by coalescing, retry backoff, or offline state; 0 means on the
+// next change only.
+func (d *Deliverer) deliver(ctx context.Context, run model.Agent, st *deliveryState) time.Duration {
 	a, err := d.Store.GetAgent(ctx, run.Team, run.Name)
 	if err != nil || a.RunID != run.RunID {
 		return 0
 	}
-	if a.Activity == model.ActivityWorking || a.Activity == model.ActivityBlocked {
+	if a.Activity == model.ActivityBlocked {
+		st.batchSince = time.Time{}
 		return 0
-	}
-	now := d.Now()
-	if started, err := time.Parse(time.RFC3339Nano, a.StartedAt); err == nil {
-		if wait := d.StartupGrace - now.Sub(started); wait > 0 {
-			return wait
-		}
 	}
 	waiting, err := d.Store.Peek(ctx, a.Team, a.Name, "")
 	if err != nil || len(waiting) == 0 {
+		st.batchSince = time.Time{}
 		return 0
 	}
-	var next time.Duration
-	due := false
-	for _, m := range waiting {
-		if left := d.Throttle - now.Sub(last[m.From]); left <= 0 {
-			due = true
-		} else if next == 0 || left < next {
-			next = left
-		}
+	if a.Activity == model.ActivityWorking && !d.hasUrgentMessage(ctx, a, waiting) {
+		st.batchSince = time.Time{}
+		return 0
 	}
-	if !due {
-		return next
+	now := d.Now()
+	if !st.retryAfter.IsZero() {
+		if left := st.retryAfter.Sub(now); left > 0 {
+			return left
+		}
+		st.retryAfter = time.Time{}
+	}
+	if d.CoalesceWindow > 0 {
+		if st.batchSince.IsZero() {
+			st.batchSince = now
+			return d.CoalesceWindow
+		}
+		if left := d.CoalesceWindow - now.Sub(st.batchSince); left > 0 {
+			return left
+		}
 	}
 	if !d.Alive(a) {
 		return time.Second
 	}
 	var retry time.Duration
 	err = d.Store.ReceiveWith(ctx, a.Team, a.Name, "", 50, func(msgs []model.Message) error {
-		for _, m := range msgs {
-			last[m.From] = now
-		}
 		if err := d.Send(ctx, a, model.FormatMessages(a.Team, msgs)); err != nil {
-			retry = d.Throttle
+			backoff := d.RetryBackoff
+			if backoff <= 0 {
+				backoff = time.Second
+			}
+			st.retryAfter = now.Add(backoff)
+			st.batchSince = time.Time{}
+			retry = backoff
 			return fmt.Errorf("deliver %d message(s): %w", len(msgs), err)
 		}
+		st.batchSince = time.Time{}
+		st.retryAfter = time.Time{}
 		d.Log.Info("delivered messages", "team", a.Team, "agent", a.Name, "messages", len(msgs))
 		return nil
 	})

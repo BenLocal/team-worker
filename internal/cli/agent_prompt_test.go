@@ -35,11 +35,11 @@ func TestAgentPromptCLIAndSpawnReuse(t *testing.T) {
 		t.Fatalf("show=%+v", shown)
 	}
 	var res model.SpawnResult
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--dry-run", "--", "sh")
+	h.json(&res, "spawn", "--team", "demo", "-n", "alice", "--dry-run", "--", "codex")
 	if !strings.Contains(res.Prompt, "Review security") {
 		t.Fatalf("reuse: %s", res.Prompt)
 	}
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--task", "", "--dry-run", "--", "sh")
+	h.json(&res, "spawn", "--team", "demo", "-n", "alice", "--task", "", "--dry-run", "--", "codex")
 	if strings.Contains(res.Prompt, "Review security") {
 		t.Fatal("explicit empty task reused stored prompt")
 	}
@@ -75,7 +75,7 @@ func TestSpawnReadsTaskFromFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var res model.SpawnResult
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--task-file", file, "--dry-run", "--", "sh")
+	h.json(&res, "spawn", "--team", "demo", "-n", "alice", "--task-file", file, "--dry-run", "--", "codex")
 	if !strings.Contains(res.Prompt, "## Task\n\nLine one\nLine two\n\n## Shared memory") {
 		t.Fatalf("task file not used as the task:\n%s", res.Prompt)
 	}
@@ -83,11 +83,11 @@ func TestSpawnReadsTaskFromFile(t *testing.T) {
 	root := NewRoot(func() *client.Client { return h.api })
 	root.SetOut(io.Discard)
 	root.SetErr(io.Discard)
-	root.SetArgs([]string{"spawn", "subprocess", "--team", "demo", "-n", "alice", "--task", "x", "--task-file", file, "--dry-run", "--", "sh"})
+	root.SetArgs([]string{"spawn", "--team", "demo", "-n", "alice", "--task", "x", "--task-file", file, "--dry-run", "--", "codex"})
 	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "task-file") {
 		t.Fatalf("--task with --task-file should be rejected: %v", err)
 	}
-	if out, ok := h.run("--json", "spawn", "subprocess", "--team", "demo", "-n", "alice", "--task-file", file+".missing", "--dry-run", "--", "sh"); ok || !strings.Contains(out, "read --task-file") {
+	if out, ok := h.run("--json", "spawn", "--team", "demo", "-n", "alice", "--task-file", file+".missing", "--dry-run", "--", "codex"); ok || !strings.Contains(out, "read --task-file") {
 		t.Fatalf("missing task file: ok=%v %s", ok, out)
 	}
 }

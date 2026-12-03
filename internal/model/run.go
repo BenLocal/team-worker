@@ -8,18 +8,15 @@ import (
 // BackendAppServer runs agents through isolated codex app-server processes.
 const BackendAppServer = "app-server"
 
-// ValidateBackend normalizes a backend name and rejects removed backends such
-// as tmux. An empty backend defaults to BackendAppServer.
+// ValidateBackend defaults an empty backend to app-server.
 func ValidateBackend(backend string) (string, error) {
 	switch backend {
 	case "", BackendAppServer:
 		return BackendAppServer, nil
-	case "subprocess":
-		return "subprocess", nil
-	case "tmux":
-		return "", fmt.Errorf("tmux backend is no longer supported; agents run via codex app-server")
+	case "subprocess", "tmux":
+		return "", fmt.Errorf("%s backend has been removed; use app-server", backend)
 	default:
-		return "", fmt.Errorf("unknown backend %q: use app-server or subprocess", backend)
+		return "", fmt.Errorf("unknown backend %q: use app-server", backend)
 	}
 }
 

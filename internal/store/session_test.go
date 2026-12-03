@@ -87,3 +87,30 @@ func TestOldRunCannotExitOrOverwriteNewSession(t *testing.T) {
 		t.Fatalf("queued retry ignored stop: %v", err)
 	}
 }
+
+func TestKeepaliveCanPublishItsReservedRun(t *testing.T) {
+	s := newTestStore(t)
+	newTeam(t, s, "alice")
+	ctx := context.Background()
+	rec := model.Agent{Team: "demo", Name: "alice", Backend: model.BackendAppServer, RunID: "old"}
+	if _, err := s.RegisterAgent(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AgentExitedRun(ctx, rec.Team, rec.Name, rec.RunID, 7); err != nil {
+		t.Fatal(err)
+	}
+	rec.RunID, rec.PreviousRunID = "new", rec.RunID
+	if _, err := s.RegisterAgent(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	rec.PID = 42
+	got, err := s.RegisterAgent(ctx, rec)
+	if err != nil || got.PID != 42 || got.RunID != "new" || got.Status != model.AgentRunning {
+		t.Fatalf("publish reserved run: %+v %v", got, err)
+	}
+	stale := rec
+	stale.RunID = "stale"
+	if _, err := s.RegisterAgent(ctx, stale); KindOf(err) != KindConflict {
+		t.Fatalf("an outdated restart must not replace the reserved run: %v", err)
+	}
+}

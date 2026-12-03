@@ -9,10 +9,9 @@ import (
 )
 
 // Restore resumes, in every team, the agents a restart left behind: not
-// asked to stop, recorded as running or as interrupted (their supervisor
-// was killed by the shutdown, or the reaper found them gone), with their
-// process gone and a saved session. An agent stopped with agent stop, or
-// whose supervisor gave up after its own exit code, stays down. One restore
+// asked to stop, recorded as running or as interrupted, with their process
+// gone and a saved session. An agent stopped with agent stop or recorded
+// as exited with its own exit code stays down. One restore
 // runs at a time, so a caller that asks while the daemon's own restore runs
 // waits for it and finds those agents alive.
 func (s *Server) Restore(ctx context.Context) ([]model.RestoredAgent, error) {

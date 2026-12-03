@@ -133,13 +133,13 @@ func TestCheckZombiesWithoutAgents(t *testing.T) {
 func TestRunCreatesTeamWithAgentAsLeader(t *testing.T) {
 	h := newHarness(t)
 	var res model.SpawnResult
-	h.json(&res, "run", "true", "Fix the login bug", "--backend", "subprocess", "-t", "solo")
-	if !strings.HasPrefix(res.AgentName, "true-") {
+	h.json(&res, "run", "codex", "Fix the login bug", "-t", "solo")
+	if !strings.HasPrefix(res.AgentName, "codex-") {
 		t.Fatalf("%+v", res)
 	}
 	var team model.Team
 	h.json(&team, "team", "status", "solo")
-	if leaderOf(team) != res.AgentName || len(team.Members) != 1 || team.Members[0].AgentType != "true" {
+	if leaderOf(team) != res.AgentName || len(team.Members) != 1 || team.Members[0].AgentType != "codex" {
 		t.Fatalf("%+v", team)
 	}
 	out, ok := h.run("agent", "prompt", "show", "solo", res.AgentName)

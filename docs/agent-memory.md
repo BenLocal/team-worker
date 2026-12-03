@@ -25,7 +25,7 @@ team-worker memory rollback demo worker MEMORY.md '<历史版本>' --base-hash '
 
 ## 加载与状态
 
-启动和恢复都重新提供个人上下文，使用绝对路径引用资料，不往项目目录复制个人规则。Codex 主要通过启动和恢复加载；需要运行中更新时可手动执行下方 context 命令，subprocess 后端也可以开启 Codex 的 hooks 适配（见 [agents.md](agents.md)）。
+启动和恢复都重新提供个人上下文，使用绝对路径引用资料，不往项目目录复制个人规则。Codex 在启动和恢复时加载个人上下文。运行中可手动执行下方 context 命令。
 
 ```bash
 team-worker memory context demo worker

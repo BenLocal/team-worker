@@ -53,7 +53,7 @@ func TestWorkspaceSpawnMergeAndCleanup(t *testing.T) {
 	repo := gitRepo(t, "app")
 
 	var res model.SpawnResult
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--task", "work", "--repo", repo, "--", "sh", "-c", "sleep 30")
+	h.json(&res, "spawn", "--team", "demo", "-n", "alice", "--task", "work", "--repo", repo, "--", "codex")
 	if len(res.Workspaces) != 1 || res.Workspace != res.Workspaces[0].WorktreePath ||
 		res.Workspaces[0].BranchName != "clawteam/demo/alice" || res.Workspaces[0].BaseBranch != "main" {
 		t.Fatalf("spawn: %+v", res)
@@ -105,7 +105,7 @@ func TestWorkspaceSpawnMergeAndCleanup(t *testing.T) {
 	// Deleting the team removes worktrees but keeps branches with work
 	// that was never merged.
 	res = model.SpawnResult{}
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "bob", "--task", "work", "--repo", repo, "--", "sh", "-c", "sleep 30")
+	h.json(&res, "spawn", "--team", "demo", "-n", "bob", "--task", "work", "--repo", repo, "--", "codex")
 	if err := os.WriteFile(filepath.Join(res.Workspace, "bob.txt"), []byte("bob\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestWorkspaceSpawnChoices(t *testing.T) {
 
 	// Several repositories: one worktree each under the agent's directory.
 	var res model.SpawnResult
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--repo", app, "--repo", web, "--dry-run", "--", "true")
+	h.json(&res, "spawn", "--team", "demo", "-n", "alice", "--repo", app, "--repo", web, "--dry-run", "--", "codex")
 	if len(res.Workspaces) != 2 || res.Workspaces[0].WorktreePath != filepath.Join(res.Workspace, "app") ||
 		res.Workspaces[1].WorktreePath != filepath.Join(res.Workspace, "web") {
 		t.Fatalf("two repositories: %+v", res)
@@ -137,21 +137,21 @@ func TestWorkspaceSpawnChoices(t *testing.T) {
 	}
 	// --no-workspace works in the repository itself.
 	res = model.SpawnResult{}
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--repo", app, "--no-workspace", "--dry-run", "--", "true")
+	h.json(&res, "spawn", "--team", "demo", "-n", "alice", "--repo", app, "--no-workspace", "--dry-run", "--", "codex")
 	if len(res.Workspaces) != 0 || res.Workspace != app {
 		t.Fatalf("--no-workspace: %+v", res)
 	}
 	// An explicit workspace needs a repository; a plain --cwd is left alone.
-	if out, ok := h.run("--json", "spawn", "subprocess", "--team", "demo", "-n", "alice", "--repo", plain, "--dry-run", "--", "true"); ok ||
+	if out, ok := h.run("--json", "spawn", "--team", "demo", "-n", "alice", "--repo", plain, "--dry-run", "--", "codex"); ok ||
 		!strings.Contains(out, "not a git repository") {
 		t.Fatalf("a non-repository --repo: ok=%v %s", ok, out)
 	}
 	t.Setenv("TEAM_WORKER_WORKSPACE", "always")
-	if out, ok := h.run("--json", "spawn", "subprocess", "--team", "demo", "-n", "alice", "--cwd", plain, "--workspace", "--dry-run", "--", "true"); ok {
+	if out, ok := h.run("--json", "spawn", "--team", "demo", "-n", "alice", "--cwd", plain, "--workspace", "--dry-run", "--", "codex"); ok {
 		t.Fatalf("--cwd with --workspace must be refused: %s", out)
 	}
 	res = model.SpawnResult{}
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--cwd", plain, "--dry-run", "--", "true")
+	h.json(&res, "spawn", "--team", "demo", "-n", "alice", "--cwd", plain, "--dry-run", "--", "codex")
 	if len(res.Workspaces) != 0 || res.Workspace != plain {
 		t.Fatalf("--cwd: %+v", res)
 	}
@@ -180,14 +180,14 @@ func TestWorkspaceImportTakesOverClawTeamWorktrees(t *testing.T) {
 	}
 	// Spawning alice again works in the imported worktree where it is.
 	var res model.SpawnResult
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--repo", repo, "--dry-run", "--", "true")
+	h.json(&res, "spawn", "--team", "demo", "-n", "alice", "--repo", repo, "--dry-run", "--", "codex")
 	if res.Workspace != tree || len(res.Workspaces) != 1 || res.Workspaces[0].WorktreePath != tree {
 		t.Fatalf("spawn after import: %+v", res)
 	}
 	// A repository named through another agent's worktree is still the
 	// repository itself, with its checked-out branch as the base.
 	res = model.SpawnResult{}
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "carol", "--repo", tree, "--dry-run", "--", "true")
+	h.json(&res, "spawn", "--team", "demo", "-n", "carol", "--repo", tree, "--dry-run", "--", "codex")
 	if len(res.Workspaces) != 1 || res.Workspaces[0].RepoRoot != repo || res.Workspaces[0].BaseBranch != "main" {
 		t.Fatalf("spawn from a worktree: %+v", res)
 	}
@@ -205,17 +205,17 @@ func TestTeamDefaultRepositories(t *testing.T) {
 	}
 	// spawn without --repo uses the team's repositories; --repo wins.
 	var res model.SpawnResult
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--dry-run", "--", "true")
+	h.json(&res, "spawn", "--team", "demo", "-n", "alice", "--dry-run", "--", "codex")
 	if len(res.Workspaces) != 1 || res.Workspaces[0].RepoRoot != app {
 		t.Fatalf("team default: %+v", res)
 	}
 	res = model.SpawnResult{}
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--repo", web, "--dry-run", "--", "true")
+	h.json(&res, "spawn", "--team", "demo", "-n", "alice", "--repo", web, "--dry-run", "--", "codex")
 	if len(res.Workspaces) != 1 || res.Workspaces[0].RepoRoot != web {
 		t.Fatalf("--repo over the default: %+v", res)
 	}
 	res = model.SpawnResult{}
-	h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--no-workspace", "--dry-run", "--", "true")
+	h.json(&res, "spawn", "--team", "demo", "-n", "alice", "--no-workspace", "--dry-run", "--", "codex")
 	if len(res.Workspaces) != 0 {
 		t.Fatalf("--no-workspace ignores the default: %+v", res)
 	}
@@ -240,8 +240,7 @@ func TestLaunchGivesTemplateAgentsWorktrees(t *testing.T) {
 	tmpl := filepath.Join(t.TempDir(), "squad.toml")
 	body := `[template]
 name = "squad"
-backend = "subprocess"
-command = ["sh", "-c", "sleep 30"]
+command = ["codex"]
 repos = ["` + app + `"]
 [template.leader]
 name = "lead"
@@ -286,7 +285,7 @@ func TestContextAcrossAgentWorktrees(t *testing.T) {
 	trees := map[string]string{}
 	for _, name := range []string{"alice", "bob"} {
 		var res model.SpawnResult
-		h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", name, "--task", "work", "--repo", repo, "--", "sh", "-c", "sleep 30")
+		h.json(&res, "spawn", "--team", "demo", "-n", name, "--task", "work", "--repo", repo, "--", "codex")
 		trees[name] = res.Workspace
 	}
 	t.Cleanup(func() { h.run("team", "cleanup", "demo", "--force") })
@@ -358,7 +357,7 @@ func TestContextLeavesReviewsOutOfConflicts(t *testing.T) {
 	trees := map[string]string{}
 	for _, name := range []string{"developer", "reviewer"} {
 		var res model.SpawnResult
-		h.json(&res, "spawn", "subprocess", "--team", "demo", "-n", name, "--task", "work", "--repo", repo, "--", "sh", "-c", "sleep 30")
+		h.json(&res, "spawn", "--team", "demo", "-n", name, "--task", "work", "--repo", repo, "--", "codex")
 		trees[name] = res.Workspace
 	}
 	t.Cleanup(func() { h.run("team", "cleanup", "demo", "--force") })

@@ -52,7 +52,11 @@ func Resume(ctx context.Context, e Env, in ResumeRequest) (Result, error) {
 		task = *in.Task
 	}
 	backend := session.Backend
-	if backend == "" || backend == "tmux" {
+	switch backend {
+	case "", "tmux", "subprocess":
+		if session.Client != "" && session.Client != "codex" {
+			return Result{}, fmt.Errorf("cannot resume a saved %s session: only Codex app-server sessions are supported", session.Client)
+		}
 		backend = model.BackendAppServer
 	}
 	return Spawn(ctx, e, Request{RequiredEnvKeys: session.EnvKeys, Team: in.Team, Name: in.Name, User: in.User,

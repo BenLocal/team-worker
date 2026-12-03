@@ -14,7 +14,7 @@ import (
 )
 
 // SetRunner tells the server where agents it starts keep their data and
-// which team-worker CLI their hooks and supervisors run. Empty values take
+// which team-worker CLI is placed on their PATH. Empty values take
 // the configured data directory and the CLI next to this executable.
 func (s *Server) SetRunner(dataDir, workerBin string) {
 	s.runDataDir, s.workerBin = dataDir, workerBin

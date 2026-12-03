@@ -34,10 +34,10 @@ func TestRestoreResumesOnlyAgentsARestartLeftBehind(t *testing.T) {
 	}
 	st.Probe = proc.Probe
 	srv := server.New(st, nil)
-	srv.SetRunner("", workerBinary())
 	ts := httptest.NewServer(srv)
 	t.Cleanup(func() {
 		ts.Close()
+		srv.Close()
 		st.Close()
 	})
 	t.Setenv("TEAM_WORKER_AGENT_NAME", "leader")
@@ -49,16 +49,12 @@ func TestRestoreResumesOnlyAgentsARestartLeftBehind(t *testing.T) {
 	h.run("team", "spawn-team", "--no-start", "demo")
 	dir := t.TempDir()
 	log := filepath.Join(dir, "attempts")
-	command := filepath.Join(dir, "codex")
-	if err := os.WriteFile(command, []byte("#!/bin/sh\nprintf '%s %s\\n' \"$TEAM_WORKER_AGENT_NAME\" \"$*\" >> \"$ATTEMPT_LOG\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	command := installMockCodex(t)
 	t.Setenv("ATTEMPT_LOG", log)
 	ctx := context.Background()
-	// alice was running when the daemon went down; erin's supervisor was
-	// killed by the shutdown; bob was asked to stop; frank's supervisor gave
-	// up with the child's exit code; carol has no saved session; dave is
-	// still alive.
+	// Legacy records: alice was running when the daemon went down; erin
+	// was interrupted; bob was asked to stop; frank exited with an error;
+	// carol has no saved session; dave is still alive.
 	for _, a := range []struct {
 		name    string
 		pid     int
@@ -113,8 +109,13 @@ func TestRestoreResumesOnlyAgentsARestartLeftBehind(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	// Both now run again or exited on their own, so a second restore has
-	// nothing to do for them.
+	for _, name := range names {
+		session, err := h.api.GetSession(ctx, "demo", name, "")
+		if err != nil || session.Backend != model.BackendAppServer || session.SessionID != name+"-session" {
+			t.Fatalf("legacy session %s was not migrated: %+v %v", name, session, err)
+		}
+	}
+	// The migrated agents are alive, so a second restore leaves them alone.
 	h.json(&restored, "agent", "restore")
 	for _, r := range restored {
 		if r.Agent == "alice" || r.Agent == "erin" {

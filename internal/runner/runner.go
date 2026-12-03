@@ -8,13 +8,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/benlocal/team-worker/internal/agent"
-	"github.com/benlocal/team-worker/internal/agent/builtin"
 	"github.com/benlocal/team-worker/internal/appserver"
 	"github.com/benlocal/team-worker/internal/client"
 	"github.com/benlocal/team-worker/internal/config"
@@ -79,11 +76,6 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 	if len(req.Command) == 0 {
 		req.Command = []string{"codex"}
 	}
-	registry, err := builtin.Load(config.AgentsDir())
-	if err != nil {
-		return Result{}, err
-	}
-	adapter := registry.For(req.Command)
 	if req.MaxRestarts < 0 || req.RestartDelay < 0 {
 		return Result{}, fmt.Errorf("restart limits must not be negative")
 	}
@@ -94,23 +86,6 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 		req.RestartDelay = time.Second
 	}
 	req.RunID = store.NewAgentID()
-
-	nativeCommand := req.Command
-	clientName := "codex"
-	nativeID := req.ResumeID
-	if req.Backend != model.BackendAppServer {
-		if req.KeepAlive && agent.SessionClient(req.Command) == "" {
-			return Result{}, fmt.Errorf("keepalive is not supported by this CLI")
-		}
-		nativeCommand, clientName, nativeID, err = agent.StartSessionCommand(req.Command)
-		if req.ResumeID != "" {
-			nativeCommand, err = agent.ResumeCommand(req.Command, req.ResumeID)
-			nativeID = req.ResumeID
-		}
-		if err != nil {
-			return Result{}, err
-		}
-	}
 
 	team, err := c.GetTeam(ctx, req.Team)
 	teamExists := err == nil
@@ -192,24 +167,18 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 	}
 	logPath := config.AgentLogPath(dataDir, req.Team, req.Name)
 	options := spawn.Options{
-		Backend: req.Backend, Command: nativeCommand, RunID: req.RunID, KeepAlive: req.KeepAlive, Adapter: adapter, Team: req.Team, Agent: req.Name,
-		Prompt: prompt, Cwd: cwd, SkipPermissions: req.SkipPerms, IsLeader: req.Name == leader,
+		Backend: req.Backend, Command: req.Command,
 		EnvLayers: req.EnvLayers, Identity: identity, WorkerBin: e.WorkerBin,
-		RunDir: filepath.Join(dataDir, "run"), LogPath: logPath,
 	}
 	built, err := spawn.Build(options)
 	if err != nil {
 		return Result{}, err
 	}
-	adapterLabel := adapter.Name() + " (" + adapter.Source() + ")"
-	if req.Backend == model.BackendAppServer {
-		adapterLabel = "codex (app-server)"
-	}
 	result := Result{Backend: req.Backend, AgentName: req.Name, AgentID: req.AgentID, Workspace: cwd,
-		Command: req.Command, Adapter: adapterLabel, Workspaces: workspacesOf(planned)}
+		Command: req.Command, Adapter: "codex (app-server)", Workspaces: workspacesOf(planned)}
 	if req.DryRun {
 		result.Status = "dry-run"
-		result.Args = HidePrompt(built.Plan.Args, prompt)
+		result.Args = built.Args
 		result.Prompt = prompt
 		for name, origin := range built.Env.Origin {
 			result.Env = append(result.Env, EnvOrigin{Name: name, Origin: origin})
@@ -288,6 +257,7 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 	if err := os.MkdirAll(cwd, 0o755); err != nil {
 		return Result{}, err
 	}
+	prepareWorkspaceIndexes(ctx, planned, cwd)
 	if req.TaskSet || req.Task != "" {
 		if _, err := c.SetAgentPrompt(ctx, req.Team, req.Name, req.User, req.Task); err != nil {
 			return Result{}, err
@@ -295,17 +265,13 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 	}
 
 	rec := model.Agent{Team: req.Team, Name: req.Name, AgentID: req.AgentID, RunID: req.RunID, PreviousRunID: req.PreviousRunID, Backend: req.Backend,
-		Command: req.Command, Cwd: cwd, Nudge: req.Backend == model.BackendAppServer}
+		Command: req.Command, Cwd: cwd, Nudge: true}
 	if _, err := c.RegisterAgent(ctx, rec); err != nil {
 		return Result{}, err
 	}
-	// Registration invalidates the previous run's hooks before publishing
+	// Registration invalidates the previous run before publishing
 	// this run's document versions. Preflight above remains read-only.
 	personal, err = c.Memory(ctx, model.MemoryIdentity{Team: req.Team, Name: req.Name, User: req.User}, "prepare", model.MemoryRequest{RunID: req.RunID})
-	if err == nil {
-		options.Prompt = basePrompt + personal.Context
-		built, err = spawn.Build(options)
-	}
 	if err != nil {
 		if _, cleanupErr := c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1); cleanupErr != nil {
 			return Result{}, fmt.Errorf("prepare personal context: %w; release reservation: %v", err, cleanupErr)
@@ -322,116 +288,102 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 	sort.Strings(keys)
 
 	sessionBase := model.Session{
-		Team: req.Team, Agent: req.Name, User: req.User, RunID: req.RunID, Client: clientName,
-		SessionID: nativeID, Source: "launch", Cwd: cwd, Command: req.Command, Backend: req.Backend,
+		Team: req.Team, Agent: req.Name, User: req.User, RunID: req.RunID, Client: "codex",
+		SessionID: req.ResumeID, Source: "launch", Cwd: cwd, Command: req.Command, Backend: req.Backend,
 		SkipPermissions: req.SkipPerms, KeepAlive: req.KeepAlive, MaxRestarts: req.MaxRestarts,
 		RestartDelayMillis: req.RestartDelay.Milliseconds(), EnvKeys: keys,
 	}
-	if clientName != "" {
-		if _, err := c.SaveSession(ctx, sessionBase); err != nil {
-			if _, cleanupErr := c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1); cleanupErr != nil {
-				return Result{}, fmt.Errorf("save session: %w; release reservation: %v", err, cleanupErr)
-			}
-			return Result{}, err
+	if _, err := c.SaveSession(ctx, sessionBase); err != nil {
+		if _, cleanupErr := c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1); cleanupErr != nil {
+			return Result{}, fmt.Errorf("save session: %w; release reservation: %v", err, cleanupErr)
 		}
+		return Result{}, err
 	}
 
-	var res spawn.Result
-	if req.Backend == model.BackendAppServer {
-		if e.AppServer == nil {
-			_, _ = c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1)
-			return Result{}, fmt.Errorf("daemon app-server manager is not configured")
-		}
-		initialPrompt := fmt.Sprintf("Begin your work as %s in team %s following your session instructions.", req.Name, req.Team)
-		if strings.TrimSpace(req.Task) != "" {
-			initialPrompt = fmt.Sprintf("Begin your work as %s in team %s. Your assigned task:\n%s", req.Name, req.Team, req.Task)
-		}
-		if req.ResumeID != "" {
-			if req.TaskSet && strings.TrimSpace(req.Task) != "" {
-				initialPrompt = req.Task
-			} else {
-				initialPrompt = fmt.Sprintf(
-					"Session resumed for team %s as %s. Check your inbox and open tasks (`team-worker inbox peek %s`, `team-worker task list %s --owner %s`) and continue your work.",
-					req.Team, req.Name, req.Team, req.Team, req.Name,
-				)
-			}
-		}
-		startedAt := time.Now()
-		teamName, agentName, runID, userName := req.Team, req.Name, req.RunID, req.User
-		restart := keepAliveRestart{
-			team: teamName, name: agentName, user: userName, runID: runID, startedAt: startedAt,
-			maxRestarts: req.MaxRestarts, delay: req.RestartDelay,
-			quickRestarts: req.QuickRestarts, envLayers: req.EnvLayers,
-		}
-		if restart.maxRestarts == 0 {
-			restart.maxRestarts = 3
-		}
-		keepAlive := req.KeepAlive
-		inst, startErr := e.AppServer.Start(ctx, appserver.StartConfig{
-			Team:                  teamName,
-			Agent:                 agentName,
-			Key:                   teamName + "/" + agentName,
-			RunID:                 runID,
-			Command:               req.Command,
-			Cwd:                   cwd,
-			Env:                   built.EnvList(),
-			DeveloperInstructions: options.Prompt,
-			Prompt:                initialPrompt,
-			ResumeThreadID:        req.ResumeID,
-			SkipPermissions:       req.SkipPerms,
-			LogPath:               logPath,
-			Transcripts:           e.Transcripts,
-			OnThread: func(threadID string) {
-				s := sessionBase
-				s.SessionID = threadID
-				s.Source = "app-server"
-				if _, err := c.SaveSession(context.Background(), s); err != nil {
-					// Without the thread id the agent cannot be resumed later.
-					slog.Default().Warn("save app-server thread id", "team", teamName, "agent", agentName, "err", err)
-				}
-			},
-			OnActivity: func(activity string) {
-				_ = c.SetAgentActivity(context.Background(), teamName, agentName, runID, model.AgentActivity(activity))
-			},
-			OnExit: func(exitCode int, intentional bool) {
-				if intentional {
-					return
-				}
-				bg := context.Background()
-				cur, err := c.GetAgent(bg, teamName, agentName)
-				if err != nil || cur.RunID != runID || cur.StopRequested {
-					return
-				}
-				if _, err := c.AgentExitedRun(bg, teamName, agentName, runID, exitCode); err != nil {
-					slog.Default().Warn("record app-server exit", "team", teamName, "agent", agentName, "err", err)
-				}
-				if keepAlive {
-					if e.Go != nil {
-						e.Go(func(shutdownCtx context.Context) { restartAppServerAgent(shutdownCtx, e, restart) })
-					} else {
-						go restartAppServerAgent(context.Background(), e, restart)
-					}
-				}
-			},
-		})
-		if startErr != nil {
-			if _, cleanupErr := c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1); cleanupErr != nil {
-				return Result{}, fmt.Errorf("start codex app-server: %w; release reservation: %v", startErr, cleanupErr)
-			}
-			return Result{}, startErr
-		}
-		res = spawn.Result{Backend: model.BackendAppServer, Target: logPath, PID: inst.PID(), Command: built.Plan.Args}
-	} else {
-		res, err = built.Start()
-		if err != nil {
-			if _, cleanupErr := c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1); cleanupErr != nil {
-				return Result{}, fmt.Errorf("start agent: %w; release reservation: %v", err, cleanupErr)
-			}
-			return Result{}, err
+	if e.AppServer == nil {
+		_, _ = c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1)
+		return Result{}, fmt.Errorf("daemon app-server manager is not configured")
+	}
+	initialPrompt := fmt.Sprintf("Begin your work as %s in team %s following your session instructions.", req.Name, req.Team)
+	if strings.TrimSpace(req.Task) != "" {
+		initialPrompt = fmt.Sprintf("Begin your work as %s in team %s. Your assigned task:\n%s", req.Name, req.Team, req.Task)
+	}
+	if req.ResumeID != "" {
+		if req.TaskSet && strings.TrimSpace(req.Task) != "" {
+			initialPrompt = req.Task
+		} else {
+			initialPrompt = fmt.Sprintf(
+				"Session resumed for team %s as %s. Check your inbox and open tasks (`team-worker inbox peek %s`, `team-worker task list %s --owner %s`) and continue your work.",
+				req.Team, req.Name, req.Team, req.Team, req.Name,
+			)
 		}
 	}
+	startedAt := time.Now()
+	teamName, agentName, runID, userName := req.Team, req.Name, req.RunID, req.User
+	restart := keepAliveRestart{
+		team: teamName, name: agentName, user: userName, runID: runID, startedAt: startedAt,
+		maxRestarts: req.MaxRestarts, delay: req.RestartDelay,
+		quickRestarts: req.QuickRestarts, envLayers: req.EnvLayers,
+	}
+	if restart.maxRestarts == 0 {
+		restart.maxRestarts = 3
+	}
+	keepAlive := req.KeepAlive
+	inst, startErr := e.AppServer.Start(ctx, appserver.StartConfig{
+		Team:                  teamName,
+		Agent:                 agentName,
+		Key:                   teamName + "/" + agentName,
+		RunID:                 runID,
+		Command:               req.Command,
+		Cwd:                   cwd,
+		Env:                   built.EnvList(),
+		DeveloperInstructions: basePrompt + personal.Context,
+		Prompt:                initialPrompt,
+		ResumeThreadID:        req.ResumeID,
+		SkipPermissions:       req.SkipPerms,
+		LogPath:               logPath,
+		Transcripts:           e.Transcripts,
+		OnThread: func(threadID string) {
+			s := sessionBase
+			s.SessionID = threadID
+			s.Source = "app-server"
+			if _, err := c.SaveSession(context.Background(), s); err != nil {
+				// Without the thread id the agent cannot be resumed later.
+				slog.Default().Warn("save app-server thread id", "team", teamName, "agent", agentName, "err", err)
+			}
+		},
+		OnActivity: func(activity string) {
+			_ = c.SetAgentActivity(context.Background(), teamName, agentName, runID, model.AgentActivity(activity))
+		},
+		OnExit: func(exitCode int, intentional bool) {
+			if intentional {
+				return
+			}
+			bg := context.Background()
+			cur, err := c.GetAgent(bg, teamName, agentName)
+			if err != nil || cur.RunID != runID || cur.StopRequested {
+				return
+			}
+			if _, err := c.AgentExitedRun(bg, teamName, agentName, runID, exitCode); err != nil {
+				slog.Default().Warn("record app-server exit", "team", teamName, "agent", agentName, "err", err)
+			}
+			if keepAlive {
+				if e.Go != nil {
+					e.Go(func(shutdownCtx context.Context) { restartAppServerAgent(shutdownCtx, e, restart) })
+				} else {
+					go restartAppServerAgent(context.Background(), e, restart)
+				}
+			}
+		},
+	})
+	if startErr != nil {
+		if _, cleanupErr := c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1); cleanupErr != nil {
+			return Result{}, fmt.Errorf("start codex app-server: %w; release reservation: %v", startErr, cleanupErr)
+		}
+		return Result{}, startErr
+	}
 
-	rec.Target, rec.PID = res.Target, res.PID
+	rec.Target, rec.PID = logPath, inst.PID()
 	if _, err := c.RegisterAgent(ctx, rec); err != nil {
 		if stopErr := stopExisting(rec); stopErr != nil {
 			return Result{}, fmt.Errorf("publish agent: %w; stop child: %v", err, stopErr)
@@ -448,7 +400,7 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 		}
 		return Result{}, fmt.Errorf("agent launch was stopped or replaced")
 	}
-	result.Status, result.Target, result.PID = "spawned", res.Target, res.PID
+	result.Status, result.Target, result.PID = "spawned", rec.Target, rec.PID
 	return result, nil
 }
 

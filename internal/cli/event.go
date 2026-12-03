@@ -11,8 +11,7 @@ import (
 	"github.com/benlocal/team-worker/internal/store"
 )
 
-// eventCmd holds user event hooks, ClawTeam's `hook` commands. They live
-// under `event` because `hook` runs the agent CLIs' own hooks.
+// eventCmd holds user event hooks (ClawTeam's `hook` commands).
 func (a *app) eventCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "event", Short: "Team events and the user hooks that run on them"}
 	types := &cobra.Command{

@@ -124,8 +124,7 @@ def main():
                     "Native agent exited without the expected artifact; inspect its private log"
                 )
             if target.exists() and target.read_text() == marker + "\n":
-                # A batch agent may keep monitoring its team after producing
-                # the artifact. Capture its exact session before stopping it.
+                # Save the thread so the next start can resume this conversation.
                 session = cli("session", "show", "verification", "--agent", "worker")
                 if session.get("sessionId"):
                     cli("agent", "stop", "verification", "worker")
@@ -154,7 +153,6 @@ def main():
                 project.mkdir()
                 cli(
                     "spawn",
-                    "subprocess",
                     "--team",
                     "verification",
                     "--agent-name",
@@ -174,7 +172,14 @@ def main():
             wait_result(projects[1], "MEMORY_RULE_B")
             report["checks"]["resume_updated_rules"] = "passed"
             cli("team", "cleanup", "verification")
-            cli("team", "spawn-team", "--no-start", "verification", "--agent-name", "worker")
+            cli(
+                "team",
+                "spawn-team",
+                "--no-start",
+                "verification",
+                "--agent-name",
+                "worker",
+            )
             current = cli("memory", "read", "verification", "worker", "AGENTS.md")[
                 "documents"
             ][0]

@@ -79,13 +79,13 @@ func TestSpawnProfileLayerOrder(t *testing.T) {
 	h := newHarness(t)
 	t.Setenv("SRC_KEY", "very-secret-key")
 	var res map[string]string
-	h.json(&res, "profile", "set", "gw", "--command", "sh -c 'exec cat'", "--base-url", "https://gw.example",
+	h.json(&res, "profile", "set", "gw", "--command", "codex --model chosen", "--base-url", "https://gw.example",
 		"--base-url-env", "MY_BASE", "--api-key-env", "SRC_KEY", "--api-key-target-env", "MY_KEY",
 		"--env", "STATIC=profile", "--env", "SHARED=profile")
 	if res["status"] != "saved" {
 		t.Fatalf("profile set = %v", res)
 	}
-	out, ok := h.run("--json", "spawn", "subprocess", "--team", "demo", "-n", "alice", "--profile", "gw",
+	out, ok := h.run("--json", "spawn", "--team", "demo", "-n", "alice", "--profile", "gw",
 		"--env", "SHARED=flag", "--dry-run")
 	if !ok {
 		t.Fatalf("dry run failed: %s", out)
@@ -107,7 +107,7 @@ func TestSpawnProfileLayerOrder(t *testing.T) {
 			t.Errorf("%s from %q, want %q", name, origin[name], want)
 		}
 	}
-	if !slices.Equal(dry.Command, []string{"sh", "-c", "exec cat"}) {
+	if !slices.Equal(dry.Command, []string{"codex", "--model", "chosen"}) {
 		t.Errorf("command = %v", dry.Command)
 	}
 }
@@ -115,18 +115,18 @@ func TestSpawnProfileLayerOrder(t *testing.T) {
 func TestSpawnImplicitProfileAndExplicitCommand(t *testing.T) {
 	h := newHarness(t)
 	var res map[string]string
-	h.json(&res, "profile", "set", "only", "--command", "sh", "--env", "FROM_PROFILE=1")
+	h.json(&res, "profile", "set", "only", "--command", "codex-cli", "--env", "FROM_PROFILE=1")
 	var dry model.SpawnResult
-	h.json(&dry, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--dry-run")
-	if !slices.Equal(dry.Command, []string{"sh"}) || !hasOrigin(dry, "FROM_PROFILE", "profile only") {
+	h.json(&dry, "spawn", "--team", "demo", "-n", "alice", "--dry-run")
+	if !slices.Equal(dry.Command, []string{"codex-cli"}) || !hasOrigin(dry, "FROM_PROFILE", "profile only") {
 		t.Fatalf("implicit profile not used: %+v", dry)
 	}
-	h.json(&dry, "spawn", "subprocess", "--team", "demo", "-n", "alice", "--dry-run", "--", "true")
-	if !slices.Equal(dry.Command, []string{"true"}) || hasOrigin(dry, "FROM_PROFILE", "profile only") {
+	h.json(&dry, "spawn", "--team", "demo", "-n", "alice", "--dry-run", "--", "codex")
+	if !slices.Equal(dry.Command, []string{"codex"}) || hasOrigin(dry, "FROM_PROFILE", "profile only") {
 		t.Fatalf("an explicit command must skip the implicit profile: %+v", dry)
 	}
 	h.json(&res, "profile", "set", "second", "--agent", "codex")
-	out, ok := h.run("--json", "spawn", "subprocess", "--team", "demo", "-n", "alice", "--dry-run")
+	out, ok := h.run("--json", "spawn", "--team", "demo", "-n", "alice", "--dry-run")
 	if ok || !strings.Contains(out, "Multiple profiles") {
 		t.Fatalf("several profiles without a default: ok=%v %s", ok, out)
 	}
@@ -139,7 +139,7 @@ func TestProfileErrorsAreJSON(t *testing.T) {
 		{"profile", "remove", "missing"},
 		{"profile", "set", "empty", "--model", "x"},
 		{"preset", "show", "missing"},
-		{"spawn", "subprocess", "--team", "demo", "-n", "a", "--profile", "missing", "--dry-run"},
+		{"spawn", "--team", "demo", "-n", "a", "--profile", "missing", "--dry-run"},
 	} {
 		out, ok := h.run(append([]string{"--json"}, args...)...)
 		var e map[string]string

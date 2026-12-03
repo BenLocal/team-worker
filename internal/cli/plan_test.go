@@ -86,7 +86,7 @@ func TestPlanApprovalFlow(t *testing.T) {
 func TestPlanRequiredSpawnSetsEnvAndPrompt(t *testing.T) {
 	h := newHarness(t)
 	h.json(&map[string]any{}, "team", "spawn-team", "--no-start", "demo")
-	out, ok := h.run("--json", "spawn", "subprocess", "--team", "demo", "-n", "alice", "--plan-required", "--dry-run", "--", "true")
+	out, ok := h.run("--json", "spawn", "--team", "demo", "-n", "alice", "--plan-required", "--dry-run", "--", "codex")
 	if !ok {
 		t.Fatalf("dry run: %s", out)
 	}

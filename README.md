@@ -78,7 +78,7 @@ team-worker config set user ann
 ## 启动 Agent
 
 ```bash
-# 默认全部使用 codex app-server 后端运行（不再使用 tmux）
+# 使用 Codex app-server 启动成员
 team-worker spawn --team my-team -n alice --agent-type developer --task "实现 OAuth2"
 team-worker spawn --team my-team -n bob --task "编写测试" -- codex --model gpt-5
 team-worker spawn --team my-team -n dave --task-file task.md        # 较长的任务说明从文件读取
@@ -95,7 +95,7 @@ team-worker run codex "修复登录 bug"      # spawn 的简写：启动一个 A
 
 `team spawn-team` 默认通过 `codex app-server` 启动 Leader，沿用 `spawn` 的运行配置选择规则。可用 `--no-start` 只登记 Leader。若启动失败，团队会保留，可以用 `team-worker spawn --team <团队> -n <Leader>` 重试。
 
-- 成员默认通过 Codex app-server 运行；subprocess 后端由适配器决定怎样启动 CLI，只内置 codex，其他 CLI 写自定义适配器。适配器、环境变量合成顺序、消息投递和卡住提醒见 [docs/agents.md](docs/agents.md)。
+- 团队成员通过 Codex app-server 运行；运行配置试跑和记忆反思直接执行单次非交互命令。环境变量、消息投递和提醒见 [docs/agents.md](docs/agents.md)。
 - 运行配置（profile）和端点预设（preset）见 [docs/profiles.md](docs/profiles.md)。
 - 会话恢复与 keepalive 见 [docs/sessions.md](docs/sessions.md)。
 - 成员个人规则、长期记忆和定时复盘见 [docs/agent-memory.md](docs/agent-memory.md)。

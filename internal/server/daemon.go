@@ -183,7 +183,7 @@ func Run(ctx context.Context, opts Options) error {
 }
 
 // ReapInterval is how often the daemon looks for agents that died without
-// running their exit hook, e.g. a killed tmux window.
+// reporting exit cleanly, e.g. killed with SIGKILL.
 const ReapInterval = 10 * time.Second
 
 // MaintenanceInterval is how often the daemon prunes aged database records and

@@ -5,10 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
-	"github.com/benlocal/team-worker/internal/agent"
 	"github.com/benlocal/team-worker/internal/model"
 )
 
@@ -18,10 +16,7 @@ type EnvLayer = model.EnvLayer
 type EnvSpec struct {
 	// Caller is the environment team-worker runs in, as from os.Environ.
 	Caller []string
-	// Adapter is the agent adapter's environment; AdapterName labels it.
-	Adapter     agent.EnvPlan
-	AdapterName string
-	// Layers apply in order after the adapter: template, template agent, --env.
+	// Layers apply in order: profile, template, template agent, --env.
 	Layers []EnvLayer
 	// Identity holds the TEAM_WORKER_* variables; no layer may override them.
 	Identity map[string]string
@@ -38,7 +33,7 @@ type Env struct {
 var refRE = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
 // ComposeEnv builds an agent's environment from the caller's environment,
-// the adapter, the configured layers and the team-worker identity, in that order.
+// the configured layers and the team-worker identity, in that order.
 func ComposeEnv(spec EnvSpec) (Env, error) {
 	caller := map[string]string{}
 	for _, kv := range spec.Caller {
@@ -51,21 +46,17 @@ func ComposeEnv(spec EnvSpec) (Env, error) {
 	unset := func(k string) { delete(e.Vars, k); delete(e.Origin, k) }
 
 	for k, v := range caller {
-		if !spec.Adapter.NoInherit || slices.Contains(spec.Adapter.Pass, k) {
-			set(k, v, "caller")
-		}
+		set(k, v, "caller")
 	}
 	// Interactive CLIs such as Codex refuse TERM=dumb, which non-interactive shells pass down.
 	if t := e.Vars["TERM"]; t == "" || strings.EqualFold(t, "dumb") {
 		set("TERM", "xterm-256color", "team-worker")
 	}
-	// The agent gets its own tmux pane; it must not think it runs inside the caller's.
+	// Clear caller terminal multiplexer variables so spawned agents do not attach to it.
 	unset("TMUX")
 	unset("TMUX_PANE")
 
-	layers := append([]EnvLayer{{Name: "adapter " + spec.AdapterName, Set: spec.Adapter.Set,
-		Unset: spec.Adapter.Unset}}, spec.Layers...)
-	for _, l := range layers {
+	for _, l := range spec.Layers {
 		for _, k := range l.Unset {
 			unset(k)
 		}

@@ -10,12 +10,50 @@ import (
 	"time"
 
 	"github.com/benlocal/team-worker/internal/agent"
-	"github.com/benlocal/team-worker/internal/agent/builtin"
-	"github.com/benlocal/team-worker/internal/config"
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/spawn"
 	"github.com/benlocal/team-worker/internal/sysproc"
 )
+
+// codexSubcommands run Codex without its interactive TUI.
+var codexSubcommands = []string{"exec", "e", "review", "resume", "fork", "cloud", "mcp", "mcp-server",
+	"app-server", "completion", "sandbox", "debug", "apply", "login", "logout", "features"}
+
+// prepareBatchCommand prepares a one-shot CLI invocation for reflection or
+// profile tests. Codex commands are rewritten to `codex exec`; other commands
+// (such as shell scripts used in tests) receive the prompt on stdin.
+func prepareBatchCommand(command []string, prompt string, skipPermissions, promptStdin bool) (args []string, stdin string) {
+	args = slices.Clone(command)
+	if len(args) == 0 {
+		return nil, ""
+	}
+	if agent.SessionClient(args) != "codex" {
+		return args, prompt
+	}
+	if skipPermissions && !slices.Contains(args[1:], "--dangerously-bypass-approvals-and-sandbox") {
+		args = append(args, "--dangerously-bypass-approvals-and-sandbox")
+	}
+	// --no-daemon is a root option, including for exec.
+	noDaemon := slices.Contains(args[1:], "--no-daemon")
+	if noDaemon {
+		args = slices.DeleteFunc(args, func(arg string) bool { return arg == "--no-daemon" })
+	}
+	if !(len(args) > 1 && slices.Contains(codexSubcommands, args[1])) {
+		args = slices.Insert(args, 1, "exec")
+	}
+	if noDaemon {
+		args = slices.Insert(args, 1, "--no-daemon")
+	}
+	if prompt != "" {
+		if promptStdin {
+			args = append(args, "-")
+			stdin = prompt
+		} else {
+			args = append(args, prompt)
+		}
+	}
+	return args, stdin
+}
 
 // limitedOutput bounds process output even when a CLI misbehaves.
 type limitedOutput struct {
@@ -61,33 +99,19 @@ func Reflect(ctx context.Context, cfg model.ReflectionConfig, prompt string) (st
 		}
 		req.Command = append(req.Command, "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral")
 	}
-	registry, err := builtin.Load(config.AgentsDir())
-	if err != nil {
-		return "", err
-	}
-	adapter := registry.For(req.Command)
-	plan := adapter.Prepare(agent.Session{Command: req.Command, Prompt: prompt})
 	// Pass large evidence through stdin to avoid the OS per-argument limit.
-	if client == "codex" {
-		for i := len(plan.Args) - 1; i >= 0; i-- {
-			if plan.Args[i] == prompt {
-				plan.Args[i] = "-"
-				plan.Stdin = prompt
-				break
-			}
-		}
+	args, stdin := prepareBatchCommand(req.Command, prompt, false, client == "codex")
+	if len(args) == 0 {
+		return "", fmt.Errorf("reflection requires a command")
 	}
-	if len(plan.Args) == 0 {
-		return "", fmt.Errorf("reflection requires a batch-capable adapter")
-	}
-	// Reflection never receives a member's coordination identity or hooks.
+	// Reflection never receives a member's coordination identity.
 	caller := []string{}
 	for _, v := range os.Environ() {
 		if !strings.HasPrefix(v, "TEAM_WORKER_") {
 			caller = append(caller, v)
 		}
 	}
-	env, err := spawn.ComposeEnv(spawn.EnvSpec{Caller: caller, Adapter: plan.Env, AdapterName: adapter.Name(), Layers: req.EnvLayers})
+	env, err := spawn.ComposeEnv(spawn.EnvSpec{Caller: caller, Layers: req.EnvLayers})
 	if err != nil {
 		return "", err
 	}
@@ -96,7 +120,7 @@ func Reflect(ctx context.Context, cfg model.ReflectionConfig, prompt string) (st
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	cmd := exec.CommandContext(ctx, plan.Args[0], plan.Args[1:]...)
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Dir = dir
 	cmd.SysProcAttr = sysproc.Detached()
 	cmd.Cancel = func() error { return sysproc.TerminateGroup(cmd.Process.Pid) }
@@ -106,8 +130,8 @@ func Reflect(ctx context.Context, cfg model.ReflectionConfig, prompt string) (st
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
 	}
-	if plan.Stdin != "" {
-		cmd.Stdin = strings.NewReader(plan.Stdin)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
 	}
 	stdout := &limitedOutput{limit: 1 << 20}
 	stderr := &limitedOutput{limit: 16 << 10}

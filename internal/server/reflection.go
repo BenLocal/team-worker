@@ -140,8 +140,8 @@ func (s *Server) reflectMember(ctx context.Context, id model.MemoryIdentity, ses
 	return files.FinishReflection(id, job, output, runErr)
 }
 
-// runMemory watches files without typing into terminals. Hooks fetch updates
-// at safe boundaries; executors without hooks reload on their next resume.
+// runMemory watches personal memory files and schedules reflection jobs.
+// Updated documents are reloaded when an agent resumes its session.
 func (s *Server) runMemory(ctx context.Context) {
 	ticker := time.NewTicker(config.MemoryPollInterval(s.runEnv().DataDir))
 	defer ticker.Stop()

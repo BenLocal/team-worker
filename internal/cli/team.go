@@ -231,7 +231,7 @@ func (a *app) teamSpawnCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&description, "description", "d", "", "Team description")
 	cmd.Flags().StringVarP(&agentName, "agent-name", "n", "leader", "Leader agent name")
 	cmd.Flags().StringVar(&agentType, "agent-type", "leader", "Leader agent type")
-	cmd.Flags().StringVar(&backend, "backend", model.BackendAppServer, "Leader backend: app-server or subprocess")
+	cmd.Flags().StringVar(&backend, "backend", model.BackendAppServer, "Leader backend (app-server)")
 	cmd.Flags().BoolVar(&noStart, "no-start", false, "Register the leader without starting a process")
 	cmd.Flags().StringArrayVar(&repos, "repo", nil,
 		"Default git repository for the agents' worktrees, a path on the daemon's machine (repeatable)")

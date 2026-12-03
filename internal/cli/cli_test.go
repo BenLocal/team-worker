@@ -24,6 +24,44 @@ type harness struct {
 	api *client.Client
 }
 
+func installMockCodex(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	command := filepath.Join(dir, "codex")
+	const script = `#!/usr/bin/env python3
+import json, os, sys
+
+thread = "test-thread"
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" not in request:
+        continue
+    method = request["method"]
+    result = {}
+    if method in ("thread/start", "thread/resume"):
+        thread = request["params"].get("threadId", thread)
+        if method == "thread/resume" and os.getenv("ATTEMPT_LOG"):
+            with open(os.environ["ATTEMPT_LOG"], "a") as log:
+                print(os.environ["TEAM_WORKER_AGENT_NAME"], thread, file=log)
+        result = {"thread": {"id": thread}}
+    elif method == "turn/start":
+        result = {"turn": {"id": "turn", "status": "inProgress"}}
+    print(json.dumps({"id": request["id"], "result": result}), flush=True)
+    if method == "turn/start":
+        print(json.dumps({"method": "turn/completed",
+                          "params": {"threadId": thread, "turn": {"id": "turn", "status": "completed"}}}),
+              flush=True)
+`
+	if err := os.WriteFile(command, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("codex", filepath.Join(dir, "codex-cli")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return command
+}
+
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "cli.db"))
@@ -31,14 +69,13 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	srv := server.New(st, nil)
-	// Agents the test server starts run this test binary for their hooks,
-	// never a team-worker installed on the machine.
-	srv.SetRunner("", workerBinary())
 	ts := httptest.NewServer(srv)
 	t.Cleanup(func() {
 		ts.Close()
+		srv.Close()
 		st.Close()
 	})
+	installMockCodex(t)
 	t.Setenv("TEAM_WORKER_AGENT_NAME", "leader")
 	t.Setenv("TEAM_WORKER_USER", "")
 	t.Setenv("TEAM_WORKER_DATA_DIR", t.TempDir())
@@ -84,10 +121,10 @@ func (h *harness) json(v any, args ...string) {
 
 func TestTeamSpawnStartsLeader(t *testing.T) {
 	h := newHarness(t)
-	h.json(&map[string]any{}, "profile", "set", "test", "--command", "sleep 60")
+	h.json(&map[string]any{}, "profile", "set", "test", "--command", "codex")
 
 	var created map[string]string
-	h.json(&created, "team", "spawn-team", "demo", "-n", "captain", "--backend", "subprocess")
+	h.json(&created, "team", "spawn-team", "demo", "-n", "captain")
 	t.Cleanup(func() { h.run("agent", "stop", "demo", "captain") })
 
 	var agents []model.Agent
@@ -103,8 +140,8 @@ func TestTeamSpawnStartsLeader(t *testing.T) {
 
 func TestTeamSpawnKeepsTeamOnLeaderStartFailure(t *testing.T) {
 	h := newHarness(t)
-	h.json(&map[string]any{}, "profile", "set", "test", "--command", "missing-test-leader-command")
-	out, ok := h.run("--json", "team", "spawn-team", "demo", "--backend", "subprocess")
+	h.json(&map[string]any{}, "profile", "set", "test", "--command", "/missing-test-leader/codex")
+	out, ok := h.run("--json", "team", "spawn-team", "demo")
 	if ok || !strings.Contains(out, "was created") || !strings.Contains(out, "could not start") {
 		t.Fatalf("expected a partial creation error, got %q", out)
 	}
@@ -115,6 +152,22 @@ func TestTeamSpawnKeepsTeamOnLeaderStartFailure(t *testing.T) {
 	h.json(&agents, "agent", "list", "demo")
 	if len(team.Members) != 1 || team.Members[0].AgentID != team.LeadAgentID || len(agents) != 0 {
 		t.Fatalf("team=%+v agents=%+v", team, agents)
+	}
+}
+
+func TestSpawnRejectsRemovedBackendWithoutCreatingTeam(t *testing.T) {
+	h := newHarness(t)
+	if out, ok := h.run("--json", "spawn", "subprocess", "--team", "legacy", "--", "codex"); ok ||
+		!strings.Contains(out, "subprocess backend has been removed") {
+		t.Fatalf("removed backend: ok=%v %s", ok, out)
+	}
+	ctx := context.Background()
+	if _, err := h.api.SpawnAgent(ctx, model.SpawnRequest{Team: "legacy", Name: "alice", Backend: "subprocess"}); err == nil ||
+		!strings.Contains(err.Error(), "subprocess backend has been removed") {
+		t.Fatalf("removed backend through the API: %v", err)
+	}
+	if _, err := h.api.GetTeam(ctx, "legacy"); !client.IsNotFound(err) {
+		t.Fatalf("rejected launch should leave no team: %v", err)
 	}
 }
 
@@ -280,9 +333,9 @@ func TestSpawnDryRunChangesNothing(t *testing.T) {
 	h := newHarness(t)
 	t.Setenv("GATEWAY_KEY", "k1")
 	var res model.SpawnResult
-	h.json(&res, "spawn", "subprocess", "--team", "ghost", "-n", "alice", "--task", "do it", "--dry-run",
-		"--env", "API_KEY=${GATEWAY_KEY}", "--", "sh", "-c", "true")
-	if res.Status != "dry-run" || res.Adapter != "generic (builtin)" || !strings.Contains(res.Prompt, "do it") {
+	h.json(&res, "spawn", "--team", "ghost", "-n", "alice", "--task", "do it", "--dry-run",
+		"--env", "API_KEY=${GATEWAY_KEY}", "--", "codex", "-c", "true")
+	if res.Status != "dry-run" || res.Adapter != "codex (app-server)" || !strings.Contains(res.Prompt, "do it") {
 		t.Fatalf("dry run: %+v", res)
 	}
 	origins := map[string]string{}
@@ -300,27 +353,10 @@ func TestSpawnDryRunChangesNothing(t *testing.T) {
 		t.Fatalf("dry run created the team: %s", out)
 	}
 
-	out2, ok := h.run("--json", "spawn", "subprocess", "--team", "ghost", "-n", "alice", "--dry-run",
-		"--env", "TEAM_WORKER_AGENT_NAME=mallory", "--", "sh")
+	out2, ok := h.run("--json", "spawn", "--team", "ghost", "-n", "alice", "--dry-run",
+		"--env", "TEAM_WORKER_AGENT_NAME=mallory", "--", "codex")
 	if ok || !strings.Contains(out2, "team-worker manages") {
 		t.Fatalf("identity override should fail: ok=%v %s", ok, out2)
-	}
-}
-
-func TestSpawnUsesUserAdapter(t *testing.T) {
-	h := newHarness(t)
-	dir := filepath.Join(os.Getenv("HOME"), ".team-worker", "agents")
-	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "shy.toml"), []byte(`
-match = ["sh"]
-prompt = "flag:-c"
-[env]
-SHY = "1"
-`), 0o644)
-	var res model.SpawnResult
-	h.json(&res, "spawn", "subprocess", "--team", "t", "-n", "a", "--dry-run", "--", "sh")
-	if !strings.HasPrefix(res.Adapter, "shy (") || len(res.Args) != 3 || res.Args[1] != "-c" {
-		t.Fatalf("user adapter not used: %+v", res)
 	}
 }
 
@@ -330,8 +366,7 @@ func TestLaunchValidatesBeforeCreatingTeam(t *testing.T) {
 	tmpl := filepath.Join(dir, "t.toml")
 	os.WriteFile(tmpl, []byte(`
 [template]
-backend = "subprocess"
-command = ["sh"]
+command = ["codex"]
 [template.env]
 TOKEN = "${NOT_SET_ANYWHERE}"
 [template.leader]
@@ -343,8 +378,7 @@ name = "lead"
 	}
 	os.WriteFile(tmpl, []byte(`
 [template]
-backend = "subprocess"
-command = ["no-such-agent-cli-xyz"]
+command = ["/missing-test-agent/codex"]
 [template.leader]
 name = "lead"
 `), 0o644)

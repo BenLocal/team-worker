@@ -61,20 +61,19 @@ func (s *Store) RegisterAgent(ctx context.Context, a model.Agent) (model.Agent, 
 		if err != nil && KindOf(err) != KindNotFound {
 			return err
 		}
-		if a.PreviousRunID != "" && (err != nil || previous.RunID != a.PreviousRunID || previous.StopRequested || previous.Status != model.AgentExited) {
+		sameRun := err == nil && a.RunID != "" && previous.RunID == a.RunID
+		// Keepalive checks the previous run when reserving a new one. Publishing
+		// that same reservation must still work after the new run becomes current.
+		if a.PreviousRunID != "" && !sameRun && (err != nil || previous.RunID != a.PreviousRunID || previous.StopRequested || previous.Status != model.AgentExited) {
 			return conflictf("Agent restart was cancelled or replaced")
 		}
-		sameRun := false
-		if err == nil && a.RunID != "" {
-			if previous.RunID == a.RunID {
-				sameRun = true
-				a.Status, a.ExitedAt, a.StopRequested, a.ExitCode = previous.Status, previous.ExitedAt, previous.StopRequested, previous.ExitCode
-				a.StartedAt = previous.StartedAt
-				a.Activity, a.ActivityAt = previous.Activity, previous.ActivityAt
-				a.Protocol = previous.Protocol
-			} else if previous.RunID != "" && previous.Status == model.AgentRunning {
-				return conflictf("Agent already has a running instance")
-			}
+		if sameRun {
+			a.Status, a.ExitedAt, a.StopRequested, a.ExitCode = previous.Status, previous.ExitedAt, previous.StopRequested, previous.ExitCode
+			a.StartedAt = previous.StartedAt
+			a.Activity, a.ActivityAt = previous.Activity, previous.ActivityAt
+			a.Protocol = previous.Protocol
+		} else if err == nil && a.RunID != "" && previous.RunID != "" && previous.Status == model.AgentRunning {
+			return conflictf("Agent already has a running instance")
 		}
 		if !sameRun {
 			var version string

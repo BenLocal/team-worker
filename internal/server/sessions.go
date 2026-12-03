@@ -9,12 +9,6 @@ import (
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	team, name, user := r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("user")
 	out, err := s.store.GetSession(r.Context(), team, name, user)
-	if err == nil && out.SessionID == "" && capturesSession(out.Client) {
-		// Codex may not report its id; the daemon finds it in its files.
-		if captured, cerr := s.captureSession(r.Context(), team, name); cerr == nil && captured.User == user {
-			out = captured
-		}
-	}
 	respond(w, out, err)
 }
 

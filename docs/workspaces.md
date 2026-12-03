@@ -27,6 +27,10 @@ worktree 的约定：
 - spawn 失败时撤销本次新建的 worktree 和分支，复用的不受影响。
 - 第一条提示词里写明 worktree、分支和基准分支，并要求完成任务前提交。
 
+daemon 的 PATH 中有 `codegraph` 时，启动成员会为带已跟踪源文件的 worktree 自动建立本地索引。成员直接使用 Git 仓库根目录时也会初始化该目录。已有索引会复用，普通目录、只有文档的仓库和 dry run 会跳过。索引失败会记录到 daemon 日志，成员仍可启动。
+
+Codex 会话配置了 CodeGraph MCP 后，`codegraph_explore` 用 `projectPath` 打开目标仓库索引。传入 Agent 正在使用的仓库或 worktree 的绝对路径。一个会话有多个仓库时，每次查询选一个 worktree。
+
 ## 团队的默认仓库
 
 不想每次 spawn 都写 `--repo` 时，给团队设默认仓库：

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -50,18 +49,6 @@ func taskInput(cmd *cobra.Command, task, file string) (string, bool, error) {
 	return strings.TrimRight(string(data), "\n"), true, nil
 }
 
-// workerBinary is the absolute path of this CLI, used for the exit hook.
-func workerBinary() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		return resolved
-	}
-	return exe
-}
-
 // envFlagLayer turns repeated --env KEY=VALUE flags into the last env layer.
 func envFlagLayer(pairs []string) ([]model.EnvLayer, error) {
 	if len(pairs) == 0 {
@@ -84,7 +71,7 @@ func (a *app) spawnCmd() *cobra.Command {
 	var noSkip bool
 	var profileName, taskFile string
 	cmd := &cobra.Command{
-		Use:   "spawn [app-server|subprocess] [-- COMMAND ARGS...]",
+		Use:   "spawn [app-server] [-- COMMAND ARGS...]",
 		Short: "Start an agent with its identity, workspace and task",
 		Long: "Start a Codex app-server agent (default: codex) for a team member. The agent gets the TEAM_WORKER_*\n" +
 			"identity variables, its own workspace directory and a first prompt with its task and the\n" +

@@ -41,10 +41,10 @@ func newNudgeFixture(t *testing.T, nudge bool) (*Nudger, *store.Store, *fakePane
 	return n, st, pane, &now
 }
 
-// advance runs ticks over d, two seconds apart, like the daemon loop.
+// advance runs ticks over d at NudgeInterval, like the daemon loop.
 func advance(n *Nudger, now *time.Time, d time.Duration) {
 	for end := now.Add(d); now.Before(end); {
-		*now = now.Add(2 * time.Second)
+		*now = now.Add(NudgeInterval)
 		n.Tick(context.Background())
 	}
 }
@@ -91,15 +91,13 @@ func leaderMessages(t *testing.T, st *store.Store) []model.Message {
 func TestStalledWorkerIsRemindedThenReported(t *testing.T) {
 	n, st, pane, now := newNudgeFixture(t, true)
 	task := startTask(t, st, "alice")
-	// A model error ended the turn without the Stop hook; idle_prompt then
-	// reported waiting.
 	setActivity(t, st, "alice", model.ActivityWaiting)
 
-	advance(n, now, 9*time.Minute)
+	advance(n, now, 45*time.Second)
 	if len(pane.typed) != 0 {
-		t.Fatalf("reminded before StallAfter: %q", pane.typed)
+		t.Fatalf("reminded before WorkerStallAfter: %q", pane.typed)
 	}
-	advance(n, now, 2*time.Minute)
+	advance(n, now, 45*time.Second)
 	if len(pane.typed) != 1 || !strings.Contains(pane.typed[0], task.ID) {
 		t.Fatalf("want one reminder naming %s, got %q", task.ID, pane.typed)
 	}
@@ -141,7 +139,7 @@ func TestNoStallReminderWhenWorkingOrWithoutTask(t *testing.T) {
 	}
 	// Waiting starts the clock over.
 	setActivity(t, st, "alice", model.ActivityWaiting)
-	advance(n, now, 9*time.Minute)
+	advance(n, now, 45*time.Second)
 	if len(pane.typed) != 0 {
 		t.Fatalf("time spent working counted as idle: %q", pane.typed)
 	}

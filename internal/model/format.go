@@ -7,8 +7,7 @@ import (
 )
 
 // FormatMessages renders an agent's new messages as one block of text for
-// the agent to read: what the Stop and PostToolUse hooks hand over and what
-// the daemon pastes into a waiting agent's pane.
+// delivery into the agent's Codex app-server turn.
 func FormatMessages(team string, msgs []Message) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You have %d new team message(s) in team %s:\n", len(msgs), team)

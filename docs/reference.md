@@ -37,7 +37,7 @@ team-workerd.lock     防止重复启动
 team-workerd.log      自动拉起时的服务日志（按大小轮转，旧文件为 .1 到 .5）
 team-workerd.out      自动拉起时的启动错误和崩溃输出
 workspaces/<team>/<agent>/   spawn 创建的 Agent 工作目录
-logs/<team>/<agent>.log      subprocess 后端的 Agent 输出
+logs/<team>/<agent>.log      Agent 的运行日志
 run/                  适配器在 Agent 启动前写入的文件
 ```
 
@@ -229,11 +229,11 @@ team-workerd 记录这些事件：
 | `POST /v1/teams/{team}/agents/{name}/stop?run_id=...` | 保存该轮运行的停止意图 |
 | `POST /v1/teams/{team}/agents/{name}/spawn` | 在 daemon 所在机器上启动成员（`agent spawn` 的全部参数，见 `model.SpawnRequest`），返回启动结果；`dryRun` 只检查不启动 |
 | `POST /v1/teams/{team}/agents/{name}/resume` | 续接成员保存的原生会话（`model.ResumeRequest`：可覆盖 keepalive、重启次数、任务说明、`--env`、profile），`replace` 先停掉当前进程 |
-| `POST /v1/teams/{team}/agents/{name}/terminate` | 停掉成员：补存会话 ID、登记停止意图（keepalive 不再重启）、结束进程、释放任务 |
+| `POST /v1/teams/{team}/agents/{name}/terminate` | 停掉成员：登记停止意图（keepalive 不再重启）、结束进程、释放任务 |
 | `GET /v1/teams/{team}/agents/{name}/screen?lines=N` | 成员实时输出流（或日志）当前尾部内容 |
 | `GET /v1/teams/{team}/agents/{name}/transcript?thread_id=&limit=N` | 从独立对话库 `transcripts.db` 读取成员的 session 与对话记录 |
 | `POST /v1/teams/{team}/costs/sync?agent=...` | 从 daemon 那台机器上的原生会话文件记录 token 用量 |
-| `POST /v1/agents/restore` | 续接所有团队里没有停止意图、记录为运行中或中断退出（退出码 -1，比如 supervisor 被关停信号结束）、进程已不在、保存了会话的成员（daemon 启动时自动执行一次），返回每个成员的结果 `model.RestoredAgent` |
+| `POST /v1/agents/restore` | 续接所有团队里没有停止意图、记录为运行中或中断退出（退出码 -1）、进程已不在、保存了会话的成员（daemon 启动时自动执行一次），返回每个成员的结果 `model.RestoredAgent` |
 | `POST /v1/launch` | 按模板建团队并启动全部成员（`model.LaunchRequest`；`templateText` 是客户端读出的模板文件内容） |
 | `GET/PUT /v1/profiles` | 读取 / 整体保存 daemon `config.json` 里的运行配置和端点预设（`profile`、`preset` 命令用它） |
 | `POST /v1/profiles/{name}/test` | 在 daemon 上用一句短提示运行一次该 profile（请求体 `prompt`、`cwd`），返回命令、退出码和输出 |

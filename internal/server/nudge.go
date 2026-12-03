@@ -23,11 +23,13 @@ type Nudger struct {
 	// Send delivers a reminder turn to the agent's app-server; tests replace it.
 	Send func(ctx context.Context, a model.Agent, text string) error
 	Now  func() time.Time
-	// StallAfter is how long a worker with an in-progress task must sit idle
-	// before a reminder; StallRepeat separates the reminders and the final
-	// report to the leader.
-	StallAfter  time.Duration
-	StallRepeat time.Duration
+	// WorkerStallAfter is how long a worker with an open, non-waiting execution
+	// task must sit idle before receiving its first reminder. StallAfter is the
+	// threshold for idle leader coordination checks and blocked-agent alerts;
+	// StallRepeat separates repeated reminders and the final escalation.
+	WorkerStallAfter time.Duration
+	StallAfter       time.Duration
+	StallRepeat      time.Duration
 
 	mu    sync.Mutex
 	state map[string]*nudgeState
@@ -59,15 +61,16 @@ func NewNudger(st *store.Store, mgr *appserver.Manager, log *slog.Logger) *Nudge
 			defer cancel()
 			return mgr.SendMessage(sendCtx, a.Team+"/"+a.Name, a.RunID, text)
 		},
-		Now:         time.Now,
-		StallAfter:  10 * time.Minute,
-		StallRepeat: 30 * time.Minute,
-		state:       map[string]*nudgeState{},
+		Now:              time.Now,
+		WorkerStallAfter: time.Minute,
+		StallAfter:       10 * time.Minute,
+		StallRepeat:      30 * time.Minute,
+		state:            map[string]*nudgeState{},
 	}
 }
 
 // NudgeInterval is how often the daemon checks idle agents.
-const NudgeInterval = 2 * time.Second
+const NudgeInterval = 15 * time.Second
 
 func (n *Nudger) Run(ctx context.Context) {
 	ticker := time.NewTicker(NudgeInterval)
@@ -137,15 +140,22 @@ func (n *Nudger) check(ctx context.Context, a model.Agent, key string) {
 }
 
 func (n *Nudger) checkStall(ctx context.Context, a model.Agent, st *nudgeState, idle time.Duration, now time.Time) {
-	if idle < n.StallAfter {
-		return
-	}
 	leader, err := n.Store.Leader(ctx, a.Team)
 	if err != nil {
 		return
 	}
 	if leader.Name == a.Name {
+		if idle < n.StallAfter {
+			return
+		}
 		n.checkCoordination(ctx, a, st, now)
+		return
+	}
+	after := n.WorkerStallAfter
+	if after <= 0 {
+		after = n.StallAfter
+	}
+	if idle < after {
 		return
 	}
 	tasks, err := n.Store.ListTasks(ctx, a.Team, store.TaskFilter{Owner: a.Name})

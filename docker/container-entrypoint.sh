@@ -96,8 +96,6 @@ team-worker-ops prompt \
 # setup; if the daemon stops, the next CLI call starts it again. It starts
 # after the skills, MCP servers and prompts are in place because it resumes
 # the agents the last shutdown left running, in every team, as it starts.
-# Supervised agents wait for the provider marker, the daemon's included.
-export TEAM_WORKER_START_BLOCKED_FILE=/tmp/team-worker-provider-pending
 export TEAM_WORKER_BOARD_LINKS="${TEAM_WORKER_BOARD_LINKS:-Magpie=/magpie/}"
 if ! env -u TEAM_WORKER_NO_AUTOSTART team-worker team discover >/dev/null; then
     echo 'team-workerd failed to start; see team-workerd.out in the data directory.' >&2

@@ -55,7 +55,7 @@ func TestCostReportShowAndEnforcedBudget(t *testing.T) {
 	if out, ok := h.run("--json", "task", "update", "demo", task.ID, "-s", "in_progress"); ok || !strings.Contains(out, "budget is exhausted") {
 		t.Fatalf("claim with a spent budget: ok=%v %s", ok, out)
 	}
-	out, ok := h.run("--json", "spawn", "subprocess", "--team", "demo", "-n", "bob", "--task", "x", "--", "true")
+	out, ok := h.run("--json", "spawn", "--team", "demo", "-n", "bob", "--task", "x", "--", "codex")
 	if ok || !strings.Contains(out, "budget is exhausted") {
 		t.Fatalf("spawn with a spent budget: ok=%v %s", ok, out)
 	}
