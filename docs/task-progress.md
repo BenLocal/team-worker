@@ -19,7 +19,7 @@ team-worker --json task list demo
 
 ## 说明正在等待什么
 
-先登记已有机制中的检查点或请示，再引用其 ID：
+先登记已有机制中的检查点，再引用其 ID：
 
 ```bash
 team-worker task progress demo <task-id> \
@@ -27,19 +27,13 @@ team-worker task progress demo <task-id> \
   --state waiting --reason "Waiting for the observation window" \
   --next-action "Read the sample and compare with the baseline" \
   --checkpoint <checkpoint-id>
-
-team-worker task progress demo <task-id> \
-  --key wait-decision --summary "Prepared a bounded test" \
-  --state waiting --reason "The test needs a scope decision" \
-  --next-action "Read the decision before taking further action" \
-  --request <request-id>
 ```
 
-每份等待报告关联一个触发条件。检查点必须属于当前任务和负责人，且尚未完成或取消；请示必须属于同一团队且仍为 pending。没有可登记的触发条件时，可以只写 reason 和 next-action，看板会明确提示 `No registered trigger`，不能把它当成已有定时唤醒。
+每份等待报告关联一个触发条件。检查点必须属于当前任务和负责人，且尚未完成或取消。没有可登记的触发条件时，可以只写 reason 和 next-action，看板会明确提示 `No registered trigger`，不能把它当成已有定时唤醒。
 
-任务详情、列表和看板批量读取关联记录的当前状态，不把报告时的状态当成最新状态。检查点完成或取消、请示被处理后，显示 `follow_up`，提示成员读结果并记录下一阶段。批准、拒绝和回答都只结束该次等待，不会自动执行动作或通过验收。
+任务详情、列表和看板批量读取关联记录的当前状态，不把报告时的状态当成最新状态。检查点完成或取消后，显示 `follow_up`，提示成员读结果并记录下一阶段；这只结束该次等待，不会自动执行动作或通过验收。
 
-`nextCheckpoint` 显示最早尚未结束的检查点，即使旧任务还没有阶段报告，也能看到下一次观察时间。登记检查点不等于成员已经进入等待。恢复工作后，用新 key 追加一份 `--state active` 报告。成员 Stop hook 和执行催办会放过已登记且尚未结束的等待，由原检查点或请示消息负责通知；未登记触发条件的等待仍会提醒。触发结束后恢复跟进提醒，不自动推进任务。
+`nextCheckpoint` 显示最早尚未结束的检查点，即使旧任务还没有阶段报告，也能看到下一次观察时间。登记检查点不等于成员已经进入等待。恢复工作后，用新 key 追加一份 `--state active` 报告。成员 Stop hook 和执行催办会放过已登记且尚未结束的等待，由原检查点消息负责通知；未登记触发条件的等待仍会提醒。触发结束后恢复跟进提醒，不自动推进任务。
 
 ## 复核等待范围
 
@@ -62,11 +56,11 @@ team-worker task review-wait demo <task-id> \
   --summary "Inspected remaining checks; offline assertions have a separate owner and device checks need the scheduled sample"
 ```
 
-复核命令要求调用者为团队 Leader，并提供当前 `waitVersion` 和非空依据。等待报告必须有等待范围、独立工作说明及有效触发条件；检查点必须尚未到期，请示必须仍为 pending。旧报告仍可读取和重试，但补齐原因、下一步和检查点不会自动通过复核；缺少范围说明时，需用新 key 追加报告。
+复核命令要求调用者为团队 Leader，并提供当前 `waitVersion` 和非空依据。等待报告必须有等待范围、独立工作说明及有效触发条件；检查点必须尚未到期。旧报告仍可读取和重试，但补齐原因、下一步和检查点不会自动通过复核；缺少范围说明时，需用新 key 追加报告。
 
 `waitReview` 保存复核版本、依据、调用者和时间，`waitReviewNeeded` 表示当前等待是否仍需复核。版本绑定任务标题、描述、负责人、类型、父目标、状态、依赖和最新报告。相关内容变更后，旧复核保留供查看，但不再消除复核提醒；同一报告的原样重试不使复核失效。
 
-全员空闲时，未复核等待进入 Leader 协调检查。成员的正常等待仍由检查点或请示唤醒；复核通过且条件未变化的等待不再催办。系统校验记录、版本和引用，Leader 负责判断业务依赖与证据是否成立。复核某个等待任务不会免除其他独立任务的执行责任。
+全员空闲时，未复核等待进入 Leader 协调检查。成员的正常等待仍由检查点唤醒；复核通过且条件未变化的等待不再催办。系统校验记录、版本和引用，Leader 负责判断业务依赖与证据是否成立。复核某个等待任务不会免除其他独立任务的执行责任。
 
 ## 结束旧轮并交接缺口
 

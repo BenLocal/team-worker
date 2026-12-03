@@ -13,6 +13,9 @@ import (
 	"github.com/benlocal/team-worker/internal/model"
 )
 
+// OperatorInbox is the inbox reserved for the human operator.
+const OperatorInbox = "operator"
+
 type SendInput struct {
 	From           string            `json:"from"`
 	To             string            `json:"to"`

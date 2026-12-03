@@ -151,7 +151,7 @@ func (a *app) stopReason(ctx context.Context, t hookTarget, in hookInput, wait t
 		}
 	} else if open := openTasks(before); len(open) > 0 && !in.StopHookActive {
 		return fmt.Sprintf("You still have %d open task(s) in team %s:\n%s\nContinue with them. If you "+
-			"cannot proceed, record a stage or waiting report with `team-worker task progress %s <task-id> --key <stage> --summary ... --state waiting --reason ... --next-action ... --checkpoint <registered-id>` (or --request <id>), then tell the leader. Do not execute a future observation early.",
+			"cannot proceed, record a stage or waiting report with `team-worker task progress %s <task-id> --key <stage> --summary ... --state waiting --reason ... --next-action ... --checkpoint <registered-id>`, then tell the leader. Do not execute a future observation early.",
 			len(open), t.team, taskLines(open), t.team)
 	}
 

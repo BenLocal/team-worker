@@ -25,7 +25,6 @@ type TaskProgress struct {
 	Reason           string   `json:"reason,omitempty"`
 	NextAction       string   `json:"nextAction,omitempty"`
 	CheckpointID     string   `json:"checkpointId,omitempty"`
-	RequestID        string   `json:"requestId,omitempty"`
 	Artifacts        []string `json:"artifacts,omitempty"`
 	Verification     string   `json:"verification,omitempty"`
 	ReportedAt       string   `json:"reportedAt"`

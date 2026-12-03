@@ -13,7 +13,6 @@ import (
 
 	"github.com/benlocal/team-worker/internal/board"
 	"github.com/benlocal/team-worker/internal/client"
-	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/store"
 )
 
@@ -103,23 +102,10 @@ func TestDaemonServesBoardBesideAPI(t *testing.T) {
 		out, _ := io.ReadAll(res.Body)
 		return res.StatusCode, string(out)
 	}
-	decision, err := local.CreateDecisionRequest(ctx, "demo", store.CreateDecisionInput{From: "leader", Summary: "Pick",
-		Options: []model.DecisionOption{{Key: "A", Label: "a"}}})
-	if err != nil {
-		t.Fatal(err)
+	if code, _ := send("POST", "/api/teams/demo/requests/req-1/decide", "application/json", "", `{"action":"approve"}`); code == 200 {
+		t.Fatal("the removed decision request endpoint still answers")
 	}
-	decide := "/api/teams/demo/requests/" + decision.ID + "/decide"
-	if code, _ := send("POST", decide, "text/plain", "", `{"action":"approve","choice":"A"}`); code != 415 {
-		t.Fatalf("board decide without JSON: %d", code)
-	}
-	if code, _ := send("POST", decide, "application/json", "http://evil.example", `{"action":"approve","choice":"A"}`); code != 403 {
-		t.Fatalf("board decide cross-origin: %d", code)
-	}
-	if code, body := send("POST", decide, "application/json", "", `{"action":"approve","choice":"A","decidedBy":"leader"}`); code != 200 ||
-		!strings.Contains(body, `"decidedBy":"operator"`) {
-		t.Fatalf("board decide: %d %s", code, body)
-	}
-	if code, body := get("/api/teams/demo/oversight", key); code != 200 || !strings.Contains(body, `"requests":[{"id":"`+decision.ID) ||
+	if code, body := get("/api/teams/demo/oversight", key); code != 200 || strings.Contains(body, `"requests"`) ||
 		strings.Contains(body, "autoReview") {
 		t.Fatalf("board oversight: %d %.300s", code, body)
 	}

@@ -512,7 +512,7 @@ body.rail-collapsed .settings-inline { display: flex; }
   .settings-inline { display: flex; }
 }
 
-/* ---- approvals: decision requests, plans and join requests, one sub-tab each ---- */
+/* ---- approvals: plans and join requests, one sub-tab each ---- */
 .approvals { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 2px; }
 .approvals > .approval-group { width: 100%; max-width: 980px; }
 .approval-tabs { flex: none; align-self: flex-start; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
@@ -532,40 +532,12 @@ body.rail-collapsed .settings-inline { display: flex; }
 .chip.pending { background: var(--progress-soft); color: var(--progress); }
 .chip.approved { background: var(--done-soft); color: var(--done); }
 .chip.rejected { background: var(--dead-soft); color: var(--dead); }
-.chip.answered { background: var(--done-soft); color: var(--done); }
-.chip.human { background: var(--amber-soft); color: var(--amber); }
 .approval-body { margin-top: 8px; border-top: 1px solid var(--line-2); padding-top: 8px; }
 .plan-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--fg-2); max-height: 50vh; overflow-y: auto; }
 .feedback, .join-caps { margin: 8px 0 0; color: var(--fg-2); overflow-wrap: anywhere; }
 .hint { margin: 8px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .hint code { font: 11.5px var(--mono); color: var(--fg-2); background: var(--pill); padding: 1px 5px; border-radius: 4px; }
 .stat-bar.over span { background: var(--red); }
-/* decision requests: option buttons and the decision form */
-.request-text { border: 1px solid var(--line); background: var(--card-2); color: var(--fg); border-radius: 7px; font: inherit; }
-/* the summary is what is being asked: it wraps instead of being cut off */
-.request .join-line { flex-wrap: wrap; row-gap: 2px; }
-.request .approval-title { white-space: normal; overflow-wrap: anywhere; font-weight: 500; min-width: min(240px, 100%); }
-.request-body { margin-top: 8px; }
-.request-body summary { cursor: pointer; font-size: 12px; color: var(--muted); list-style: none; }
-.request-body summary::-webkit-details-marker { display: none; }
-.request-body summary::before { content: "▸ "; }
-.request-body[open] summary::before { content: "▾ "; }
-.request-body .plan-text { margin-top: 6px; }
-.request .notice { margin: 8px 0 0; padding: 8px 10px; }
-.request-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.request-form .request-actions:first-child { margin-top: 8px; }
-.opt-btn { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; border: 1px solid var(--line); background: var(--card-2);
-  border-radius: 7px; padding: 4px 10px; cursor: pointer; color: var(--fg-2); text-align: left; }
-.opt-btn span { overflow-wrap: anywhere; }
-.opt-btn em { font-style: normal; font-size: 10.5px; font-weight: 600; color: var(--accent); }
-.opt-btn.recommended { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
-.opt-btn:hover, .opt-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); }
-.request-actions .quiet-btn[aria-pressed="true"] { background: var(--pill); color: var(--fg); }
-.request-text { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; padding: 7px 9px; resize: vertical; min-height: 60px; }
-.request-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.primary-btn { border: 0; border-radius: 7px; padding: 5px 14px; background: var(--accent); color: var(--accent-fg); font-weight: 600; cursor: pointer; }
-.primary-btn.danger { background: var(--red); color: #fff; }
-:is(.opt-btn, .primary-btn, .quiet-btn):disabled { opacity: .55; cursor: default; }
 
 /* ---- harness phase strip ---- */
 .harness { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px 12px; }

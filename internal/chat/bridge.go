@@ -247,8 +247,6 @@ func formatNotice(binding model.ChatBinding, entry store.MessageLogEntry) notice
 					n.Preview += "…"
 				}
 			}
-		case "decision_request":
-			n.Text = fmt.Sprintf("[%s] %s 发起请示 %s\n%s", binding.Team, message.From, message.RequestID, message.Timestamp)
 		}
 		return n
 	}
@@ -271,8 +269,6 @@ func noticeEnabled(binding model.ChatBinding, kind string) bool {
 	switch kind {
 	case "message":
 		return binding.Reports
-	case "decision_request":
-		return binding.Requests
 	default:
 		return slices.Contains(binding.Events, kind)
 	}

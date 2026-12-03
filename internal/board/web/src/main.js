@@ -24,10 +24,7 @@ const state = {
   teams: [], boards: {}, team: new URLSearchParams(location.search).get("team") || "", 
   view: VIEWS.some(([v]) => v === initialView) ? initialView : "board", railOpen: stored(RAIL_KEY) !== "closed",
   settingsTab: new URLSearchParams(location.search).get("tab") === "vikunja" ? "vikunja" : "feishu",
-  doneShown: DONE_PAGE, open: new Set(), resultOpen: new Set(), oversight: {}, openPlans: new Set(), approvalsTab: "requests",
-  // Decision request cards: open bodies, the action being written per
-  // request, requests being sent, their errors and AI decisions being overridden.
-  req: { open: new Set(), form: {}, busy: new Set(), errors: {} },
+  doneShown: DONE_PAGE, open: new Set(), resultOpen: new Set(), oversight: {}, openPlans: new Set(), approvalsTab: "plans",
   msgShown: MSG_PAGE, range: null, selected: null, follow: true,
   keys: {}, links: [],
   // Terminals show one member at a time unless the grid was chosen; the
@@ -554,23 +551,17 @@ function renderHarness() {
       : h.status === "running" && h.can_advance ? el("p", { class: "harness-gate ready" }, "Ready to move on; the conductor advances it on its next check.") : null);
 }
 
-/* ---------------- approvals: decision requests, plans and join requests ---------------- */
-const STATUS_ORDER = { pending: 0, approved: 1, rejected: 2, answered: 3 };
-const APPROVAL_TABS = [["requests", "Requests"], ["plans", "Plans"], ["joins", "Join requests"]];
+/* ---------------- approvals: plans and join requests ---------------- */
+const STATUS_ORDER = { pending: 0, approved: 1, rejected: 2 };
+const APPROVAL_TABS = [["plans", "Plans"], ["joins", "Join requests"]];
 const pendingOf = (list) => (list || []).filter((x) => x.status === "pending").length;
 function pendingCount(ov) {
-  return ov ? pendingOf(ov.requests) + pendingOf(ov.plans) + pendingOf(ov.joinRequests) : 0;
+  return ov ? pendingOf(ov.plans) + pendingOf(ov.joinRequests) : 0;
 }
 function renderApprovalsTab() {
   const n = pendingCount(state.oversight[state.team]);
   const tab = $("tab-approvals");
   if (tab) tab.textContent = n ? `Approvals ${n}` : "Approvals";
-}
-async function send(method, path, body) {
-  const res = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const out = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(out.error || res.statusText);
-  return out;
 }
 // rerenderApprovals redraws the view now, e.g. after a click changed its state.
 function rerenderApprovals() {
@@ -581,136 +572,47 @@ function renderApprovals() {
   const ov = state.oversight[state.team];
   const team = state.team;
   const box = $("approvals");
-  // Redrawing would take the focus and caret from a note being typed; the
-  // next refresh draws it once the field is left.
-  if (box.contains(document.activeElement) && document.activeElement.matches("textarea, input[type=text], input[type=time]")) return;
-  const rq = state.req;
-  if (!changed("approvals", [team, ov && [ov.requests, ov.plans, ov.joinRequests], [...state.openPlans],
-    state.approvalsTab, [...rq.open], Object.entries(rq.form).map(([id, f]) => [id, f.mode, f.choice]), [...rq.busy],
-    rq.errors])) return;
+  if (!changed("approvals", [team, ov && [ov.plans, ov.joinRequests], [...state.openPlans], state.approvalsTab])) return;
   if (!ov) { box.replaceChildren(el("p", { class: "muted" }, "Loading approvals…")); return; }
-  const requests = ov.requests || [];
-  const counts = { requests: pendingOf(requests), plans: pendingOf(ov.plans), joins: pendingOf(ov.joinRequests) };
+  const counts = { plans: pendingOf(ov.plans), joins: pendingOf(ov.joinRequests) };
   const tabs = el("div", { class: "views approval-tabs", role: "tablist", "aria-label": "Approvals" },
     APPROVAL_TABS.map(([v, label]) => el("button", { type: "button", role: "tab", "aria-selected": String(state.approvalsTab === v),
       onclick: () => { state.approvalsTab = v; rerenderApprovals(); } }, label, counts[v] ? el("em", {}, String(counts[v])) : null)));
-  let panel;
-  if (state.approvalsTab === "requests") panel = renderRequests(team, ov, requests);
-  else {
-    const byStatus = (a, b) => (STATUS_ORDER[a.status] - STATUS_ORDER[b.status]) || (b.createdAt || "").localeCompare(a.createdAt || "");
-    const when = (ts) => ts ? new Date(ts).toLocaleString() : "";
-    const plans = [...ov.plans].sort(byStatus).map((p) => {
-      const card = el("details", { class: "approval " + p.status, open: state.openPlans.has(p.id) },
-        el("summary", {},
-          el("span", { class: "chip " + p.status }, p.status),
-          el("span", { class: "approval-title" }, p.summary || p.plan.split("\n")[0]),
-          el("span", { class: "approval-meta" }, `${p.agent}, ${when(p.createdAt)}`)),
-        el("div", { class: "approval-body" },
-          el("pre", { class: "plan-text" }, p.plan),
-          p.feedback ? el("p", { class: "feedback" }, `${p.status === "rejected" ? "Rejected" : "Approved"} by ${p.decidedBy || "the leader"}: ${p.feedback}`)
-            : p.decidedBy ? el("p", { class: "feedback" }, `${p.status === "rejected" ? "Rejected" : "Approved"} by ${p.decidedBy} ${when(p.decidedAt)}`) : null,
-          p.status === "pending" ? el("p", { class: "hint" }, "Decide from the leader's session: ",
-            el("code", {}, `team-worker plan approve ${team} ${p.id} ${p.agent}`), " or ",
-            el("code", {}, `team-worker plan reject ${team} ${p.id} ${p.agent} -f "<why>"`)) : null));
-      card.addEventListener("toggle", () => card.open ? state.openPlans.add(p.id) : state.openPlans.delete(p.id));
-      return card;
-    });
-    const joins = [...ov.joinRequests].sort(byStatus).map((j) => el("div", { class: "approval " + j.status },
-      el("div", { class: "join-line" },
-        el("span", { class: "chip " + j.status }, j.status),
-        el("span", { class: "approval-title" }, j.assignedName && j.assignedName !== j.proposedName ? `${j.proposedName} → ${j.assignedName}` : j.proposedName),
-        el("span", { class: "approval-meta" }, when(j.createdAt))),
-      j.capabilities ? el("p", { class: "join-caps" }, j.capabilities) : null,
-      j.reason ? el("p", { class: "feedback" }, "Reason: " + j.reason) : null,
-      j.status === "pending" ? el("p", { class: "hint" }, el("code", {}, `team-worker team approve-join ${team} ${j.requestId}`), " or ",
-        el("code", {}, `team-worker team reject-join ${team} ${j.requestId} -r "<why>"`)) : null));
-    panel = state.approvalsTab === "plans"
-      ? el("section", { class: "approval-group", "aria-label": "Plans" },
-        el("h2", {}, "Plans", el("span", { class: "n" }, String(ov.plans.length))),
-        plans.length ? plans : el("p", { class: "muted" }, "No plans yet. Members started with --plan-required submit one before they start work."))
-      : el("section", { class: "approval-group", "aria-label": "Join requests" },
-        el("h2", {}, "Join requests", el("span", { class: "n" }, String(ov.joinRequests.length))),
-        joins.length ? joins : el("p", { class: "muted" }, "No join requests. Agents ask to join with team-worker team request-join."));
-  }
-  box.replaceChildren(tabs, panel);
-}
-
-/* decision requests: the leader asks the operator; the board decides as the operator */
-const when = (ts) => ts ? new Date(ts).toLocaleString() : "";
-function renderRequests(team, ov, requests) {
-  const sorted = [...requests].sort((a, b) => ((a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1))
-    || (b.createdAt || "").localeCompare(a.createdAt || ""));
-  return el("section", { class: "approval-group requests", "aria-label": "Decision requests" },
-    el("h2", {}, "Decision requests", el("span", { class: "n" }, String(requests.length))),
-    sorted.length ? sorted.map((r) => requestCard(team, r))
-      : el("p", { class: "muted" }, "No decision requests. The leader asks you to decide with team-worker request create."));
-}
-function decisionText(r) {
-  const label = (r.options || []).find((o) => o.key === r.choice)?.label;
-  const what = r.status === "approved" ? (r.choice ? `Approved ${r.choice}${label ? ` (${label})` : ""}` : "Approved")
-    : r.status === "rejected" ? "Rejected" : "Answered";
-  return `${what} by ${r.decidedBy}, ${when(r.decidedAt)}`;
-}
-function requestCard(team, r) {
-  const rq = state.req;
-  const pending = r.status === "pending";
-  const replyLabel = r.status === "rejected" ? "Reason" : r.status === "answered" ? "Answer" : "Note";
-  const details = r.body ? el("details", { class: "request-body", open: rq.open.has(r.id) },
-    el("summary", {}, "Details"), el("pre", { class: "plan-text" }, r.body)) : null;
-  details?.addEventListener("toggle", () => details.open ? rq.open.add(r.id) : rq.open.delete(r.id));
-  return el("div", { class: "approval request " + r.status },
+  const byStatus = (a, b) => (STATUS_ORDER[a.status] - STATUS_ORDER[b.status]) || (b.createdAt || "").localeCompare(a.createdAt || "");
+  const when = (ts) => ts ? new Date(ts).toLocaleString() : "";
+  const plans = [...ov.plans].sort(byStatus).map((p) => {
+    const card = el("details", { class: "approval " + p.status, open: state.openPlans.has(p.id) },
+      el("summary", {},
+        el("span", { class: "chip " + p.status }, p.status),
+        el("span", { class: "approval-title" }, p.summary || p.plan.split("\n")[0]),
+        el("span", { class: "approval-meta" }, `${p.agent}, ${when(p.createdAt)}`)),
+      el("div", { class: "approval-body" },
+        el("pre", { class: "plan-text" }, p.plan),
+        p.feedback ? el("p", { class: "feedback" }, `${p.status === "rejected" ? "Rejected" : "Approved"} by ${p.decidedBy || "the leader"}: ${p.feedback}`)
+          : p.decidedBy ? el("p", { class: "feedback" }, `${p.status === "rejected" ? "Rejected" : "Approved"} by ${p.decidedBy} ${when(p.decidedAt)}`) : null,
+        p.status === "pending" ? el("p", { class: "hint" }, "Decide from the leader's session: ",
+          el("code", {}, `team-worker plan approve ${team} ${p.id} ${p.agent}`), " or ",
+          el("code", {}, `team-worker plan reject ${team} ${p.id} ${p.agent} -f "<why>"`)) : null));
+    card.addEventListener("toggle", () => card.open ? state.openPlans.add(p.id) : state.openPlans.delete(p.id));
+    return card;
+  });
+  const joins = [...ov.joinRequests].sort(byStatus).map((j) => el("div", { class: "approval " + j.status },
     el("div", { class: "join-line" },
-      el("span", { class: "chip " + r.status }, r.status),
-      r.humanOnly ? el("span", { class: "chip human", title: "The requester marked this request for a person" }, "human only") : null,
-      el("span", { class: "approval-title", title: r.summary }, r.summary),
-      el("span", { class: "approval-meta" }, `${r.from}, ${when(r.createdAt)}`)),
-    details,
-    !pending ? el("p", { class: "feedback" }, decisionText(r)) : null,
-    !pending && r.reply ? el("p", { class: "feedback" }, `${replyLabel}: ${r.reply}`) : null,
-    pending ? requestActions(team, r) : null,
-    rq.errors[r.id] ? el("p", { class: "notice error" }, rq.errors[r.id]) : null);
-}
-function requestActions(team, r) {
-  const rq = state.req;
-  const form = rq.form[r.id] || {};
-  const busy = rq.busy.has(r.id);
-  const open = (mode, choice = "") => { rq.form[r.id] = { mode, choice, text: "" }; delete rq.errors[r.id]; rerenderApprovals(); };
-  const options = r.options || [];
-  const choose = options.length
-    ? options.map((o) => el("button", { type: "button", class: "opt-btn" + (o.key === r.recommended ? " recommended" : ""),
-      "aria-pressed": String(form.mode === "approve" && form.choice === o.key), disabled: busy, onclick: () => open("approve", o.key),
-      title: o.key === r.recommended ? "Recommended by " + r.from : null },
-      el("b", {}, o.key), el("span", {}, o.label), o.key === r.recommended ? el("em", {}, "recommended") : null))
-    : [el("button", { type: "button", class: "opt-btn", "aria-pressed": String(form.mode === "approve"), disabled: busy,
-      onclick: () => open("approve") }, "Approve")];
-  const row = el("div", { class: "request-actions" }, choose,
-    el("button", { type: "button", class: "quiet-btn", "aria-pressed": String(form.mode === "reject"), disabled: busy, onclick: () => open("reject") }, "Reject"),
-    el("button", { type: "button", class: "quiet-btn", "aria-pressed": String(form.mode === "answer"), disabled: busy, onclick: () => open("answer") }, "Reply"));
-  if (!form.mode) return row;
-  const required = form.mode !== "approve";
-  const placeholder = { approve: "Optional note for " + r.from, reject: "Why it is rejected (required)", answer: "Your answer (required)" }[form.mode];
-  const verb = { approve: form.choice ? `Approve ${form.choice}` : "Approve", reject: "Reject", answer: "Send reply" }[form.mode];
-  const text = el("textarea", { class: "request-text", rows: 3, placeholder, disabled: busy, "aria-label": placeholder,
-    oninput: (e) => { form.text = e.target.value; } });
-  text.value = form.text || "";
-  const submit = async () => {
-    if (required && !text.value.trim()) { rq.errors[r.id] = form.mode === "reject" ? "Give a reason for the rejection." : "Write the answer first."; rerenderApprovals(); return; }
-    rq.busy.add(r.id); delete rq.errors[r.id];
-    rerenderApprovals();
-    try {
-      await send("POST", `api/teams/${encodeURIComponent(team)}/requests/${encodeURIComponent(r.id)}/decide`,
-        { action: form.mode, choice: form.choice || "", reply: text.value.trim() });
-      delete rq.form[r.id];
-    } catch (e) { rq.errors[r.id] = "Cannot decide: " + e.message; }
-    rq.busy.delete(r.id);
-    rerenderApprovals();
-    refreshOversight();
-  };
-  return el("div", { class: "request-form" }, row, text,
-    el("div", { class: "request-actions" },
-      el("button", { type: "button", class: "primary-btn" + (form.mode === "reject" ? " danger" : ""), disabled: busy, onclick: submit },
-        busy ? "Sending…" : verb),
-      el("button", { type: "button", class: "quiet-btn", disabled: busy, onclick: () => { delete rq.form[r.id]; delete rq.errors[r.id]; rerenderApprovals(); } }, "Cancel")));
+      el("span", { class: "chip " + j.status }, j.status),
+      el("span", { class: "approval-title" }, j.assignedName && j.assignedName !== j.proposedName ? `${j.proposedName} → ${j.assignedName}` : j.proposedName),
+      el("span", { class: "approval-meta" }, when(j.createdAt))),
+    j.capabilities ? el("p", { class: "join-caps" }, j.capabilities) : null,
+    j.reason ? el("p", { class: "feedback" }, "Reason: " + j.reason) : null,
+    j.status === "pending" ? el("p", { class: "hint" }, el("code", {}, `team-worker team approve-join ${team} ${j.requestId}`), " or ",
+      el("code", {}, `team-worker team reject-join ${team} ${j.requestId} -r "<why>"`)) : null));
+  const panel = state.approvalsTab === "plans"
+    ? el("section", { class: "approval-group", "aria-label": "Plans" },
+      el("h2", {}, "Plans", el("span", { class: "n" }, String(ov.plans.length))),
+      plans.length ? plans : el("p", { class: "muted" }, "No plans yet. Members started with --plan-required submit one before they start work."))
+    : el("section", { class: "approval-group", "aria-label": "Join requests" },
+      el("h2", {}, "Join requests", el("span", { class: "n" }, String(ov.joinRequests.length))),
+      joins.length ? joins : el("p", { class: "muted" }, "No join requests. Agents ask to join with team-worker team request-join."));
+  box.replaceChildren(tabs, panel);
 }
 function sortTasks(status, tasks) {
   const newest = (f) => (a, b) => (b[f] || "").localeCompare(a[f] || "");
@@ -725,7 +627,6 @@ function stageDetails(p) {
     p.reason ? el("p", {}, "Reason: " + p.reason) : null,
     p.nextAction ? el("p", {}, "Next action: " + p.nextAction) : null,
     p.checkpointId ? el("p", {}, "Checkpoint: " + p.checkpointId) : null,
-    p.requestId ? el("p", {}, "Request: " + p.requestId) : null,
     p.artifacts?.length ? el("ul", {}, p.artifacts.map((path) => el("li", {}, el("code", {}, path)))) : null,
     p.verification ? el("p", {}, "Verification (agent reported): " + p.verification) : null);
 }
@@ -739,10 +640,9 @@ function taskCard(t, byId) {
     ? el("div", { class: "waits" }, "Waits for " + t.blockedBy.map((id) => byId[id] ? byId[id].subject : id).join(", ")) : null;
   const progress = t.progress || [], latest = progress.at(-1);
   const open = !["completed", "superseded"].includes(t.status);
-  const trigger = open && latest?.state === "waiting" ? (t.waitingRequest
-    ? `Request ${t.waitingRequest.id}: ${t.waitingRequest.status}${t.waitingRequest.status !== "pending" ? "; review decision and report next stage" : ""}`
-    : t.waitCheckpoint ? `Checkpoint ${t.waitCheckpoint.id}: ${t.waitCheckpoint.status}${["completed", "canceled"].includes(t.waitCheckpoint.status) ? "; report next stage" : ""}`
-      : "No registered trigger") : "";
+  const trigger = open && latest?.state === "waiting" ? (t.waitCheckpoint
+    ? `Checkpoint ${t.waitCheckpoint.id}: ${t.waitCheckpoint.status}${["completed", "canceled"].includes(t.waitCheckpoint.status) ? "; report next stage" : ""}`
+    : "No registered trigger") : "";
   const next = open && t.nextCheckpoint;
   const parent = t.parentId ? el("div", { class: "line" }, "Goal: " + (byId[t.parentId]?.subject || t.parentId)) : null;
   const handoff = t.supersededBy ? el("div", { class: "waits" }, "Superseded by " + (byId[t.supersededBy]?.subject || t.supersededBy) + ". Acceptance was not completed in this round.") : null;

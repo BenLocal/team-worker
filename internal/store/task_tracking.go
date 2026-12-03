@@ -82,11 +82,8 @@ func appendTaskProgress(ctx context.Context, tx *sql.Tx, team string, t *model.T
 	if p.State == "waiting" && (strings.TrimSpace(p.Reason) == "" || strings.TrimSpace(p.NextAction) == "") {
 		return invalidf("Waiting requires a reason and next action")
 	}
-	if p.State != "waiting" && (p.CheckpointID != "" || p.RequestID != "") {
+	if p.State != "waiting" && p.CheckpointID != "" {
 		return invalidf("Wait references require waiting state")
-	}
-	if p.CheckpointID != "" && p.RequestID != "" {
-		return invalidf("Link one waiting trigger per progress report")
 	}
 	p.IndependentTasks = dedupe(p.IndependentTasks)
 	p.Artifacts = dedupe(p.Artifacts)
@@ -111,15 +108,6 @@ func appendTaskProgress(ctx context.Context, tx *sql.Tx, team string, t *model.T
 		}
 		if cp.TaskID != t.ID || cp.Owner != t.Owner || cp.Status == "completed" || cp.Status == "canceled" {
 			return invalidf("Waiting checkpoint must be open and belong to this task and owner")
-		}
-	}
-	if p.RequestID != "" {
-		r, err := getDecision(ctx, tx, team, p.RequestID)
-		if err != nil {
-			return err
-		}
-		if r.Status != "pending" {
-			return invalidf("Waiting request must be pending")
 		}
 	}
 	if p.State != "waiting" && (p.WaitScope != "" || p.IndependentWork != "" || len(p.IndependentTasks) > 0) {
@@ -168,37 +156,6 @@ func (s *Store) enrichTaskTracking(ctx context.Context, team string, tasks []mod
 			next[cp.TaskID] = cp
 		}
 	}
-	requests := map[string]model.DecisionRequest{}
-	ids := []string{}
-	for _, t := range tasks {
-		if len(t.Progress) > 0 {
-			p := t.Progress[len(t.Progress)-1]
-			if p.RequestID != "" {
-				ids = append(ids, p.RequestID)
-			}
-		}
-	}
-	encoded, err := json.Marshal(ids)
-	if err != nil {
-		return err
-	}
-	// Read request references in one query instead of one lookup per task.
-	rows, err := s.db.QueryContext(ctx, "SELECT "+decisionColumns+" FROM decision_requests WHERE team=? AND id IN (SELECT value FROM json_each(?))", team, string(encoded))
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		r, err := scanDecision(rows)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		requests[r.ID] = r
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
 	for i := range tasks {
 		t := &tasks[i]
 		if cp, ok := next[t.ID]; ok {
@@ -217,20 +174,11 @@ func (s *Store) enrichTaskTracking(ctx context.Context, team string, tasks []mod
 					t.ExecutionState = "follow_up"
 				}
 			}
-			if r, ok := requests[p.RequestID]; ok {
-				t.ExecutionState = "waiting"
-				if r.Status != "pending" {
-					t.ExecutionState = "follow_up"
-				}
-			}
 		}
 		t.WaitVersion = model.TaskWaitVersion(*t)
 		t.WaitReviewNeeded = t.NeedsWaitReview()
 		if cp, ok := cpByID[p.CheckpointID]; ok {
 			t.WaitCheckpoint = &cp
-		}
-		if r, ok := requests[p.RequestID]; ok {
-			t.WaitingRequest = &r
 		}
 	}
 	return nil
@@ -301,14 +249,6 @@ func reviewTaskWait(ctx context.Context, tx *sql.Tx, team string, t *model.Task,
 		}
 		if cp.TaskID != t.ID || cp.Owner != t.Owner || cp.Status != "scheduled" || !cp.DueAt.After(current) {
 			return invalidf("Waiting checkpoint must be scheduled in the future for this task and owner")
-		}
-	} else if p.RequestID != "" {
-		r, err := getDecision(ctx, tx, team, p.RequestID)
-		if err != nil {
-			return err
-		}
-		if r.Status != "pending" {
-			return invalidf("Waiting request must be pending")
 		}
 	} else {
 		return invalidf("Waiting review requires a registered trigger")

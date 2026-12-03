@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/store"
@@ -53,11 +54,14 @@ func TestStopHookAllowsRegisteredWaitWithoutIdleNotice(t *testing.T) {
 	h, ctx := newHookTeam(t)
 	var task model.Task
 	h.json(&task, "task", "create", "demo", "Await observation", "--owner", "alice")
-	request, err := h.api.CreateDecisionRequest(ctx, "demo", store.CreateDecisionInput{From: "leader", Summary: "Approve observation", Body: "Scope decision"})
+	cp, err := h.api.CreateCheckpoint(ctx, "demo", store.CreateCheckpointInput{
+		TaskID: task.ID, Key: "obs-1", DueAt: time.Now().Add(time.Hour), ResultDueAt: time.Now().Add(2 * time.Hour),
+		AckTimeoutSeconds: 300, EscalateAfterSeconds: 600, Action: "Observe", ExpectedEvidence: "Log", Caller: "alice",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := model.TaskProgress{Key: "wait", Summary: "Ready", State: "waiting", Reason: "Needs a decision", NextAction: "Read decision", RequestID: request.ID}
+	p := model.TaskProgress{Key: "wait", Summary: "Ready", State: "waiting", Reason: "Scheduled window", NextAction: "Observe", CheckpointID: cp.ID}
 	if _, err = h.api.UpdateTask(ctx, "demo", task.ID, store.UpdateTaskInput{Progress: &p}); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +78,7 @@ func TestStopHookAllowsRegisteredWaitWithoutIdleNotice(t *testing.T) {
 			t.Fatalf("waiting worker reported as having no tasks: %+v", msg)
 		}
 	}
-	if _, err = h.api.DecideRequest(ctx, "demo", request.ID, store.DecideInput{Action: "reject", Reply: "Do not run", DecidedBy: "operator"}); err != nil {
+	if _, err = h.api.UpdateCheckpoint(ctx, "demo", cp.ID, store.CheckpointUpdateInput{Action: "cancel", Reason: "Window canceled", Caller: "alice"}); err != nil {
 		t.Fatal(err)
 	}
 	res, _ := h.hook(`{}`, "stop", "--team", "demo", "--agent", "alice", "--wait", "0")
@@ -86,14 +90,18 @@ func TestStopHookAllowsRegisteredWaitWithoutIdleNotice(t *testing.T) {
 func TestWaitReviewCommandsAndScopeChanges(t *testing.T) {
 	h := newHarness(t)
 	h.run("team", "spawn-team", "--no-start", "demo")
+	h.run("team", "add-member", "demo", "alice")
 	var task, offline, got model.Task
 	h.json(&task, "task", "create", "demo", "Scheduled observation", "--owner", "alice")
 	h.json(&offline, "task", "create", "demo", "Offline assertions", "--owner", "alice")
-	request, err := h.api.CreateDecisionRequest(context.Background(), "demo", store.CreateDecisionInput{From: "leader", Summary: "Observation window", Body: "Confirm window"})
+	cp, err := h.api.CreateCheckpoint(context.Background(), "demo", store.CreateCheckpointInput{
+		TaskID: task.ID, Key: "obs-2", DueAt: time.Now().Add(time.Hour), ResultDueAt: time.Now().Add(2 * time.Hour),
+		AckTimeoutSeconds: 300, EscalateAfterSeconds: 600, Action: "Observe", ExpectedEvidence: "Log", Caller: "alice",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	report := []string{"task", "progress", "demo", task.ID, "--key", "wait", "--summary", "Prepared inputs", "--state", "waiting", "--reason", "Needs window", "--next-action", "Observe", "--request", request.ID, "--wait-scope", "Device sample only", "--independent-work", "Offline assertions assigned separately", "--independent-task", offline.ID}
+	report := []string{"task", "progress", "demo", task.ID, "--key", "wait", "--summary", "Prepared inputs", "--state", "waiting", "--reason", "Needs window", "--next-action", "Observe", "--checkpoint", cp.ID, "--wait-scope", "Device sample only", "--independent-work", "Offline assertions assigned separately", "--independent-task", offline.ID}
 	h.json(&got, report...)
 	h.json(&got, "task", "get", "demo", task.ID)
 	if !got.WaitReviewNeeded || got.WaitVersion == "" {
@@ -130,7 +138,7 @@ func TestWaitReviewCommandsAndScopeChanges(t *testing.T) {
 	if out, ok := h.run(review...); ok {
 		t.Fatalf("stale review accepted: %s", out)
 	}
-	if _, err := h.api.DecideRequest(context.Background(), "demo", request.ID, store.DecideInput{Action: "reject", Reply: "Do not run", DecidedBy: "operator"}); err != nil {
+	if _, err := h.api.UpdateCheckpoint(context.Background(), "demo", cp.ID, store.CheckpointUpdateInput{Action: "cancel", Reason: "Window canceled", Caller: "leader"}); err != nil {
 		t.Fatal(err)
 	}
 	review[5] = got.WaitVersion

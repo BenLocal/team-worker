@@ -185,37 +185,6 @@ def fixture():
                 "--checkpoint",
                 checkpoint["id"],
             )
-            approval = cli(
-                "task", "create", "demo", "Approval-bound test", "--owner", "alice"
-            )
-            cli("task", "update", "demo", approval["id"], "--status", "in_progress")
-            request = cli(
-                "request",
-                "create",
-                "demo",
-                "Permit a bounded test",
-                "--body",
-                "Decide the test scope",
-                "--human",
-            )
-            cli(
-                "task",
-                "progress",
-                "demo",
-                approval["id"],
-                "--key",
-                "wait-approval",
-                "--summary",
-                "Test prepared",
-                "--state",
-                "waiting",
-                "--reason",
-                "Scope decision",
-                "--next-action",
-                "Read the decision",
-                "--request",
-                request["requestId"],
-            )
             missing = cli("task", "create", "demo", "Missing input", "--owner", "alice")
             cli(
                 "task",
@@ -241,9 +210,7 @@ def fixture():
                 "old": old["id"],
                 "current": current["id"],
                 "dependent": dep["id"],
-                "request": request["requestId"],
                 "checkpoint": checkpoint["id"],
-                "approval": approval["id"],
             }
             yield cli, manifest
         finally:
@@ -299,21 +266,6 @@ def run_browser(cli, m):
             expect(old).to_contain_text("Six hours observed")
             expect(old).to_contain_text("reports/old.md")
             expect(page.locator("#board")).to_contain_text("No registered trigger")
-            approval = page.locator(".task").filter(
-                has=page.get_by_text("Approval-bound test", exact=True)
-            )
-            expect(approval).to_contain_text("pending")
-            cli(
-                "request",
-                "decide",
-                "demo",
-                m["request"],
-                "--reject",
-                "-m",
-                "Do not execute",
-            )
-            expect(approval).to_contain_text("rejected", timeout=15000)
-            expect(approval).to_contain_text("Ready for follow-up")
             cli(
                 "checkpoint",
                 "cancel",
@@ -323,6 +275,7 @@ def run_browser(cli, m):
                 "Window canceled",
             )
             expect(card).to_contain_text("canceled", timeout=15000)
+            expect(card).to_contain_text("Ready for follow-up")
             expect(card).not_to_contain_text("Next observation:")
             expect(card).to_have_attribute("open", "")
             assert cli("task", "get", "demo", m["dependent"])["blockedBy"] == [

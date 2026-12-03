@@ -1,6 +1,6 @@
 # 团队协作流程
 
-> 加入审批、计划审批、请示（决策请求）、团队说明与成员提示词、用量与预算、阶段编排（harness）、团队快照的命令和规则。
+> 加入审批、计划审批、自主决策与汇报、团队说明与成员提示词、用量与预算、阶段编排（harness）、团队快照的命令和规则。
 
 ## 加入审批
 
@@ -42,29 +42,15 @@ team-worker plan reject my-team <计划ID> alice -f "先补上回滚步骤"
 
 需要强制执行时，用 `team add-member --plan-required` 或 `spawn --plan-required` 打开成员的审批要求。打开后，该成员在有计划被批准之前，把任务改为 `in_progress` 或 `completed` 会被服务端拒绝；查看任务、收发消息、提交计划不受影响。`spawn --plan-required` 还会设置 `TEAM_WORKER_PLAN_MODE_REQUIRED=1`，并在首条提示词里说明审批流程，`identity show` 显示为 `planModeRequired`。没有打开要求的成员不受影响。
 
-## 请示（决策请求）
+## 自主决策与事后汇报
 
-Leader 的协作说明（2026-11-07 起）要求它自己拍板：团队说明授权范围内、可以回退的事（做法、先后顺序、几个方案里选哪个）由 leader 直接决定并执行，再把决定、比较过的选项和理由作为普通消息发给 `operator`，不停下来等同意。团队仓库和工作目录里的日常工作（改代码、跑测试、构建）默认算授权，除非团队说明另有限制；目标不清楚时按最合理的理解做下去，并在汇报里写明假设。只有会删除或覆盖无法恢复的真实数据（删除、清空、重刷）、改凭据或密钥、花钱、影响团队以外的人或系统（发布、部署到生产、联系外部人员），或团队说明要求向用户确认的事，leader 才发请示，并且带 `--human`，只能由人决定。
+团队不再提供需要人工点选审批的请示（decision request）入口：
 
-请示带选项和推荐项，在看板上可以直接决定：
-
-```bash
-# Leader：-d 写背景和风险（长内容用 --body-file，- 表示 stdin）；--option 按顺序给选项；--human 表示必须由人决定
-team-worker request create my-team "缓存目录怎么处理？" -d "三种做法……" \
-  --option "A=保持现状" --option "B=迁到新卷" --option "C=冷热分离" --recommend C
-team-worker request create my-team "重刷测试板？" --human -d "会丢掉板上的日志"
-
-# 操作员：查看和决定（--choice 批准某个选项，-m 附说明；没有选项时用 --approve）
-team-worker request list my-team --status pending
-team-worker request show my-team <请示ID>
-team-worker request decide my-team <请示ID> --choice C -m "先在测试环境做"
-team-worker request decide my-team <请示ID> --reject -m "等发布之后再说"
-team-worker request decide my-team <请示ID> --reply "用 B，下周再拆"
-```
-
-- 请示保存在数据库里，状态为 pending、approved（批准，带所选选项）、rejected（拒绝，必须写原因）或 answered（直接用文字答复）。创建时收件箱 `operator` 收到 `decision_request` 消息（`inbox receive --agent operator`、`--remote` 下的 `task wait` 都能读到）；决定后请示人收到 `decision_result` 消息，带状态、选项和标签、答复、决定人。
-- 决定人默认是 `operator`，用 `--remote` 时是该远程的 `as` 名字。团队成员不能决定请示：被 spawn 的 Agent 执行 `request decide` 会以自己的名字提交，服务端拒绝。看板上的决定都以 `operator` 的身份提交。
-- 只能决定 pending 的请示，决定之后不能再改。
+- Leader 的协作说明要求它直接拍板并推进：做法、先后顺序、任务拆分、优先级、排窗、变更与回滚策略等均由 leader 自主决定并执行；涉及高影响变更前先留好备份或快照（`team-worker team snapshot <team>` 及目标系统/配置备份）。
+- 目标或指令不够明确时，leader 按最合理的理解推进，并在汇报里写明假设。
+- 做出重要决策后，leader 通过 `team-worker inbox send <team> operator "<结论、权衡过的选项、理由、回滚与验证情况>"` 事后通知 `operator`，并把依据和后续动作记录在任务报告或共享文档里。
+- 只有 `Team Instructions` 明确禁止的操作（例如明确划定不可触碰的主机或命令）才会停下并通知 `operator`，同时继续推进其他独立工作。
+- 成员遇到超出自己范围的决策时发消息给 leader（附问题、选项和建议），不直接向终端或用户发起交互式提问。
 
 ## 用量与预算
 

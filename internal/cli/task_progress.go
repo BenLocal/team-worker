@@ -39,7 +39,6 @@ func (a *app) taskProgressCmd() *cobra.Command {
 	cmd.Flags().StringVar(&p.Reason, "reason", "", "Reason for waiting")
 	cmd.Flags().StringVar(&p.NextAction, "next-action", "", "Action to take when the wait ends")
 	cmd.Flags().StringVar(&p.CheckpointID, "checkpoint", "", "Registered checkpoint ID to wait for")
-	cmd.Flags().StringVar(&p.RequestID, "request", "", "Pending decision request ID to wait for")
 	cmd.Flags().StringArrayVar(&p.Artifacts, "artifact", nil, "Stage evidence path or URL (repeatable)")
 	cmd.Flags().StringVar(&p.Verification, "verification", "", "Checks and outcomes for this stage")
 	return cmd
@@ -89,15 +88,12 @@ func taskProgressText(t model.Task) string {
 		if p.Reason != "" {
 			parts = append(parts, p.Reason)
 		}
-		if p.State == "waiting" && p.CheckpointID == "" && p.RequestID == "" {
+		if p.State == "waiting" && p.CheckpointID == "" {
 			parts = append(parts, "No registered trigger")
 		}
 	}
 	if t.NeedsWaitReview() {
 		parts = append(parts, "Waiting scope needs leader review")
-	}
-	if t.WaitingRequest != nil {
-		parts = append(parts, "Request "+t.WaitingRequest.ID+": "+string(t.WaitingRequest.Status))
 	}
 	if t.WaitCheckpoint != nil {
 		parts = append(parts, "Checkpoint "+t.WaitCheckpoint.ID+": "+t.WaitCheckpoint.Status)

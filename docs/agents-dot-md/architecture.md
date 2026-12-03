@@ -90,10 +90,10 @@ team-worker board serve ──> internal/board (同一看板的独立进程，�
 - 迁移：`internal/store/migrations/*.sql` 用 `go:embed` 内置，Goose Provider 负责顺序执行和事务，进度记在 `goose_db_version`。旧库的 `PRAGMA user_version` 一次性接入 Goose 历史；各 SQL 仍同步更新 `user_version`，用于版本兼容检查。**已发布的迁移不改，只追加文件。**
 - 时间戳：字符串存储，格式对齐 Python `datetime.isoformat()`（`store.timestamp`），保持与 ClawTeam 输出一致。
 - 通知：没有消息队列；`Hub` 是进程内「关闭旧 channel、换新 channel」的广播。
-- 任务阶段与交接：`tasks.tracking` JSON 保存 kind、父目标、接替任务及追加式阶段报告，随任务行一起快照。store 批量读取关联检查点与请示的当前状态，详情和看板不保存一份过时状态；交接在同一事务中取消旧检查点、释放旧锁并把未完成依赖转到接替任务，不产生 TaskCompleted 事件。命令与统计语义见 [任务阶段与交接](../task-progress.md)。
+- 任务阶段与交接：`tasks.tracking` JSON 保存 kind、父目标、接替任务及追加式阶段报告，随任务行一起快照。store 批量读取关联检查点的当前状态，详情和看板不保存一份过时状态；交接在同一事务中取消旧检查点、释放旧锁并把未完成依赖转到接替任务，不产生 TaskCompleted 事件。命令与统计语义见 [任务阶段与交接](../task-progress.md)。
 - 单次检查点：`store` 保存任务关联、状态、截止时间和结果，状态变更与 inbox 通知在同一事务完成；daemon 启动时及每秒扫描到期记录，空扫描不触发 Hub。负责人必须显式接手和回报，通知消费不等于执行。任务改派或完成时取消未结束检查点；超时告警先到 Leader，再到 operator。检查点随团队快照保存和恢复。接口及交接行为见 [单次检查点](../checkpoints.md)。
 - 事件 hook：store 的写操作在同一个事务里调用 `s.emit`，把事件写进 `event_outbox`（只在有匹配的 `event_hooks` 时写，没有外键，团队删除时的 `TeamShutdown` 也能留下）。daemon 的 `HookRunner`（`internal/server/eventhooks.go`）在每次写入后被 `Hub` 唤醒，按顺序执行匹配的 shell hook，执行完再删除事件；删除不触发 `OnChange`，不会自己唤醒自己。新增事件类型：在 `model.EventTypes` 登记，在对应的 store 写操作里 `emit`。
-- 请示：请示存在 `decision_requests`，创建和决定都在同一个事务里给 `operator` / 请示人投递消息，只能由人（操作员）决定。早先的 AI 自动审核已删除，`teams.auto_review*` 和 `decision_requests.auto_*` 列留在旧库里不再使用。
+- 历史表兼容：早先的请示审批入口与 AI 自动审核已移除，旧迁移创建的 `decision_requests` 表及 `teams.auto_review*` 列保留在库中不再使用（遵守迁移只追加不修改原则）。
 
 ## 六、外部依赖与集成
 

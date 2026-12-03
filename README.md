@@ -73,7 +73,7 @@ team-worker config set user ann
 
 所有命令都支持 `--json`。`task update` 把任务改为 `in_progress` 时，会以调用者身份加锁；其他 Agent 再领取同一任务会报锁冲突，加 `--force` 可强制接管。
 
-加入审批、计划审批、请示（`request create/list/show/decide`）、团队说明与成员提示词、用量与预算、阶段编排（harness）、团队快照（`team snapshot/snapshots/restore/snapshot-delete`）和事件 hook（`event hook list/add/remove/test`）见 [docs/collaboration.md](docs/collaboration.md)。
+加入审批、计划审批、自主决策与汇报、团队说明与成员提示词、用量与预算、阶段编排（harness）、团队快照（`team snapshot/snapshots/restore/snapshot-delete`）和事件 hook（`event hook list/add/remove/test`）见 [docs/collaboration.md](docs/collaboration.md)。
 
 ## 启动 Agent
 
@@ -137,7 +137,7 @@ Web 看板使用与 CLI HTTP 调用相同的 Key，本机用 `team-worker key sh
 
 ## 阶段进展与轮次交接
 
-`task progress` 追加阶段报告，独立保留最终结果；可关联检查点或请示显示等待原因和下一步。`task update --superseded-by` 结束旧轮并交接未完成依赖，长期目标用 `--kind goal` 与 `--parent` 关联本批任务。命令、重试和统计语义见 [docs/task-progress.md](docs/task-progress.md)。
+`task progress` 追加阶段报告，独立保留最终结果；可关联检查点显示等待原因和下一步。`task update --superseded-by` 结束旧轮并交接未完成依赖，长期目标用 `--kind goal` 与 `--parent` 关联本批任务。命令、重试和统计语义见 [docs/task-progress.md](docs/task-progress.md)。
 
 ## 未来检查与超时告警
 

@@ -210,19 +210,22 @@ func TestSupersessionRejectsCyclesAndResolvesLaterDependencies(t *testing.T) {
 	}
 }
 
-func TestWaitingRequestDecisionAndEmptyArtifactRetry(t *testing.T) {
+func TestWaitingCheckpointCancelAndEmptyArtifactRetry(t *testing.T) {
 	s := newTestStore(t)
-	newTeam(t, s)
+	newTeam(t, s, "alice")
 	ctx := context.Background()
-	task, err := s.CreateTask(ctx, "demo", CreateTaskInput{Subject: "Wait for approval"})
+	task, err := s.CreateTask(ctx, "demo", CreateTaskInput{Subject: "Wait for observation", Owner: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, err := s.CreateDecisionRequest(ctx, "demo", CreateDecisionInput{From: "leader", Summary: "Allow a test?", Body: "Bounded test"})
+	cp, err := s.CreateCheckpoint(ctx, "demo", CreateCheckpointInput{
+		TaskID: task.ID, Key: "wait-cp", DueAt: s.Now().Add(time.Hour), ResultDueAt: s.Now().Add(2 * time.Hour),
+		AckTimeoutSeconds: 300, EscalateAfterSeconds: 600, Action: "Observe", ExpectedEvidence: "Log", Caller: "alice",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := model.TaskProgress{Key: "await-approval", State: "waiting", Summary: "Ready", Reason: "New test scope", NextAction: "Read decision", RequestID: request.ID}
+	p := model.TaskProgress{Key: "await-window", State: "waiting", Summary: "Ready", Reason: "Scheduled window", NextAction: "Observe", CheckpointID: cp.ID}
 	for range 2 {
 		if _, err = s.UpdateTask(ctx, "demo", task.ID, UpdateTaskInput{Progress: &p}); err != nil {
 			t.Fatal(err)
@@ -232,21 +235,21 @@ func TestWaitingRequestDecisionAndEmptyArtifactRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.WaitingRequest == nil || got.ExecutionState != "waiting" || len(got.Progress) != 1 {
-		t.Fatalf("missing decision wait: %+v", got)
+	if got.WaitCheckpoint == nil || got.ExecutionState != "waiting" || len(got.Progress) != 1 {
+		t.Fatalf("missing checkpoint wait: %+v", got)
 	}
-	if _, err = s.DecideRequest(ctx, "demo", request.ID, DecideInput{Action: "reject", Reply: "Do not run", DecidedBy: "operator"}); err != nil {
+	if _, err = s.UpdateCheckpoint(ctx, "demo", cp.ID, CheckpointUpdateInput{Action: "cancel", Reason: "Do not run", Caller: "alice"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err = s.GetTask(ctx, "demo", task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ExecutionState != "follow_up" || got.WaitingRequest.Status != "rejected" {
-		t.Fatalf("decision was not reflected: %+v", got)
+	if got.ExecutionState != "follow_up" || got.WaitCheckpoint.Status != "canceled" {
+		t.Fatalf("checkpoint cancel was not reflected: %+v", got)
 	}
 	if got.Status != model.StatusPending || len(got.Progress) != 1 {
-		t.Fatalf("decision executed work or rewrote history: %+v", got)
+		t.Fatalf("checkpoint cancel executed work or rewrote history: %+v", got)
 	}
 }
 
@@ -324,11 +327,14 @@ func TestWaitReviewValidatesEvidenceAndReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, err := s.CreateDecisionRequest(ctx, "demo", CreateDecisionInput{From: "leader", Summary: "Window", Body: "Confirm window"})
+	cp, err := s.CreateCheckpoint(ctx, "demo", CreateCheckpointInput{
+		TaskID: task.ID, Key: "window-cp", DueAt: s.Now().Add(time.Hour), ResultDueAt: s.Now().Add(2 * time.Hour),
+		AckTimeoutSeconds: 300, EscalateAfterSeconds: 600, Action: "Observe", ExpectedEvidence: "Log", Caller: "alice",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := model.TaskProgress{Key: "legacy", State: "waiting", Summary: "Prepared", Reason: "Window", NextAction: "Observe", RequestID: request.ID}
+	p := model.TaskProgress{Key: "legacy", State: "waiting", Summary: "Prepared", Reason: "Window", NextAction: "Observe", CheckpointID: cp.ID}
 	if _, err := s.UpdateTask(ctx, "demo", task.ID, UpdateTaskInput{Progress: &p}); err != nil {
 		t.Fatal(err)
 	}
@@ -385,11 +391,22 @@ func TestWaitReviewValidatesEvidenceAndReferences(t *testing.T) {
 	if err := review(read()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateTask(ctx, "demo", task.ID, UpdateTaskInput{Owner: ptr("leader")}); err != nil {
+	if _, err := s.UpdateTask(ctx, "demo", task.ID, UpdateTaskInput{Description: ptr("Expanded scope")}); err != nil {
 		t.Fatal(err)
 	}
 	if !read().WaitReviewNeeded {
-		t.Fatal("reassignment reused old review")
+		t.Fatal("description change reused old review")
+	}
+	if err := review(read()); err != nil {
+		t.Fatal(err)
+	}
+	reviewedVersion := read().WaitVersion
+	if _, err := s.UpdateTask(ctx, "demo", task.ID, UpdateTaskInput{Owner: ptr("leader")}); err != nil {
+		t.Fatal(err)
+	}
+	reassigned := read()
+	if reassigned.WaitVersion == reviewedVersion || reassigned.ExecutionState != "follow_up" {
+		t.Fatalf("reassignment did not invalidate review and cancel checkpoint: %+v", reassigned)
 	}
 }
 

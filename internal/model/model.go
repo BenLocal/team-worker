@@ -61,7 +61,7 @@ var messageTypes = map[MessageType]bool{
 	"message": true, "join_request": true, "join_approved": true, "join_rejected": true,
 	"plan_approval_request": true, "plan_approved": true, "plan_rejected": true,
 	"shutdown_request": true, "shutdown_approved": true, "shutdown_rejected": true,
-	"idle": true, "broadcast": true, "decision_request": true, "decision_result": true,
+	"idle": true, "broadcast": true,
 }
 
 func ParseMessageType(s string) (MessageType, error) {
@@ -119,27 +119,26 @@ type TeamOverview struct {
 
 type Task struct {
 	TaskTracking
-	WaitVersion      string           `json:"waitVersion,omitempty"`
-	WaitReviewNeeded bool             `json:"waitReviewNeeded"`
-	ExecutionState   string           `json:"executionState,omitempty"`
-	NextCheckpoint   *Checkpoint      `json:"nextCheckpoint,omitempty"`
-	WaitingRequest   *DecisionRequest `json:"waitingRequest,omitempty"`
-	WaitCheckpoint   *Checkpoint      `json:"waitCheckpoint,omitempty"`
-	Result           *TaskResult      `json:"result,omitempty"`
-	ID               string           `json:"id"`
-	Subject          string           `json:"subject"`
-	Description      string           `json:"description"`
-	Status           TaskStatus       `json:"status"`
-	Priority         Priority         `json:"priority"`
-	Owner            string           `json:"owner"`
-	LockedBy         string           `json:"lockedBy"`
-	LockedAt         string           `json:"lockedAt"`
-	Blocks           []string         `json:"blocks"`
-	BlockedBy        []string         `json:"blockedBy"`
-	StartedAt        string           `json:"startedAt"`
-	CreatedAt        string           `json:"createdAt"`
-	UpdatedAt        string           `json:"updatedAt"`
-	Metadata         map[string]any   `json:"metadata"`
+	WaitVersion      string         `json:"waitVersion,omitempty"`
+	WaitReviewNeeded bool           `json:"waitReviewNeeded"`
+	ExecutionState   string         `json:"executionState,omitempty"`
+	NextCheckpoint   *Checkpoint    `json:"nextCheckpoint,omitempty"`
+	WaitCheckpoint   *Checkpoint    `json:"waitCheckpoint,omitempty"`
+	Result           *TaskResult    `json:"result,omitempty"`
+	ID               string         `json:"id"`
+	Subject          string         `json:"subject"`
+	Description      string         `json:"description"`
+	Status           TaskStatus     `json:"status"`
+	Priority         Priority       `json:"priority"`
+	Owner            string         `json:"owner"`
+	LockedBy         string         `json:"lockedBy"`
+	LockedAt         string         `json:"lockedAt"`
+	Blocks           []string       `json:"blocks"`
+	BlockedBy        []string       `json:"blockedBy"`
+	StartedAt        string         `json:"startedAt"`
+	CreatedAt        string         `json:"createdAt"`
+	UpdatedAt        string         `json:"updatedAt"`
+	Metadata         map[string]any `json:"metadata"`
 }
 
 type TaskResult struct {

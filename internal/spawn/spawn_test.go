@@ -251,21 +251,30 @@ func TestBuildPromptScopesGoalManagementToLeader(t *testing.T) {
 	}
 }
 
-func TestBuildPromptRoutesUserQuestionsThroughTheLeader(t *testing.T) {
+func TestBuildPromptRoutesDecisionsThroughTheLeader(t *testing.T) {
 	leader := BuildPrompt(PromptParams{AgentName: "lead", Team: "demo", Leader: "lead"})
 	worker := BuildPrompt(PromptParams{AgentName: "alice", Team: "demo", Leader: "lead"})
-	for _, want := range []string{"### Deciding and asking the user", "Decide yourself whatever the team instructions authorize",
-		"--status blocked", "do not take silence as agreement",
-		"you are the only one who asks the user", "Never ask through an interactive question menu",
-		"`team-worker request create demo \"<one-line question>\"", "--recommend <key> --human`", "`decision_result`"} {
+	for _, want := range []string{
+		"### Autonomous decisions and operator notifications",
+		"Decide yourself and proceed without stopping for approval",
+		"team-worker inbox send demo operator",
+		"you are the only one who reports to the operator",
+		"Never ask through an interactive question menu",
+	} {
 		if !strings.Contains(leader, want) {
 			t.Errorf("leader prompt misses %q", want)
 		}
 	}
+	for _, forbidden := range []string{"### Deciding and asking the user", "request create", "decision_result", "--request"} {
+		if strings.Contains(leader, forbidden) {
+			t.Errorf("leader prompt must not mention removed requests: %q", forbidden)
+		}
+	}
 	if !strings.Contains(worker, "send the leader the question, the options and your recommendation") ||
-		!strings.Contains(worker, "never open an interactive question menu") || strings.Contains(worker, "### Deciding and asking the user") ||
+		!strings.Contains(worker, "never open an interactive question menu") ||
+		strings.Contains(worker, "### Autonomous decisions and operator notifications") ||
 		strings.Contains(worker, "request create") {
-		t.Errorf("worker prompt should send user questions to the leader:\n%s", worker)
+		t.Errorf("worker prompt should send decisions to the leader:\n%s", worker)
 	}
 }
 
