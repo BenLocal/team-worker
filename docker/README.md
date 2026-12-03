@@ -175,7 +175,7 @@ volumes:
 ```
 
 - **providers.yaml**：按 ID 创建或更新 provider 和路由组，`codex.model` 选默认模型；`key` / `key_env`、`url` / `url_env` 各选一个，需要凭据的供应商设 `key_required: true`，Key 为空时 Leader 等待配置。`stays: "off"` 要加引号。字段、路由方式和常见做法见 [providers.yaml 使用说明](../docs/providers.md)。
-- **skills.yaml**：启动时通过 Magpie Library 安装来源中的新技能并同步；已有同名技能保留。默认包含 `/opt/agent-desktop/skills`（虚拟桌面）和 `/opt/team-worker/skills`（仓库自带的 `reframe`、`statechart`）；自定义 `skills.yaml` 时保留这两项即可让所有成员自动发现它们。DinD 模式下 `team-worker-skills-update.timer` 每小时更新 Git 来源的技能；非 systemd 模式可手动运行 `docker exec --user node team-worker team-worker-ops skills --update`。
+- **skills.yaml**：启动时通过 Magpie Library 安装来源中的新技能并同步；已有同名技能保留。默认包含 `/opt/agent-desktop/skills`（虚拟桌面）和 `/opt/team-worker/skills`（仓库自带的 `architect`、`arena`、`benchmark-checklist`、`blast-radius`、`correct`、`figure-it-out`、`how`、`reframe`、`statechart`、`teach`、`why`）；自定义 `skills.yaml` 时保留这两项即可让所有成员自动发现它们。DinD 模式下 `team-worker-skills-update.timer` 每小时更新 Git 来源的技能；非 systemd 模式可手动运行 `docker exec --user node team-worker team-worker-ops skills --update`。
 - **prompt.yaml**：导入 Magpie Instructions，只更新文件中写明的字段。
 - **env.yaml**：通过 Magpie Library 写入环境变量（对 Codex 自动写入 `~/.codex/config.toml` 的 `[shell_environment_policy.set]`），并可选地将 `files` 中声明的凭据文件以 `0600` 权限原子落盘（如 `git-credentials`、`~/.m2/settings.xml`）。
 - **mcp.yaml**：按名称创建或更新 MCP 服务，`install` 可声明安装和检查命令（参数列表，不经 Shell）。默认已启用内置的 `magpie-memory`（`http://127.0.0.1:3425/mcp/magpie/memory`）给 Codex。

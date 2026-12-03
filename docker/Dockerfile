@@ -128,9 +128,11 @@ RUN systemctl enable docker.service magpie.service team-worker.service \
     && rm -f /var/lib/dbus/machine-id \
     && ln -s /etc/machine-id /var/lib/dbus/machine-id
 COPY docker/magpie-config/ /etc/team-worker/
-COPY skills/reframe /opt/team-worker/skills/reframe
-COPY skills/statechart /opt/team-worker/skills/statechart
-RUN chmod -R a+rX /opt/team-worker/skills
+COPY skills/ /opt/team-worker/skills/
+RUN rm -rf /opt/team-worker/skills/embed.go \
+           /opt/team-worker/skills/interrogate \
+           /opt/team-worker/skills/teamworker \
+    && chmod -R a+rX /opt/team-worker/skills
 COPY --chmod=755 docker/container-entrypoint.sh /usr/local/bin/container-entrypoint
 COPY --chmod=755 docker/docker-entrypoint.sh /usr/local/bin/team-worker-docker-entrypoint
 COPY --chmod=755 docker/desktop.sh /usr/local/bin/team-worker-desktop
