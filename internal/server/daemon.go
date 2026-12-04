@@ -89,8 +89,8 @@ func Run(ctx context.Context, opts Options) error {
 	}
 
 	// Cancelling baseCtx ends in-flight long-poll requests so shutdown is prompt.
-	baseCtx, cancelBase := context.WithCancel(context.Background())
-	defer cancelBase()
+	baseCtx, cancelBase := context.WithCancelCause(context.Background())
+	defer cancelBase(errDaemonStopping)
 	handler := New(st, log)
 	handler.SetRunner(opts.DataDir, "")
 	defer handler.Close()
@@ -128,7 +128,7 @@ func Run(ctx context.Context, opts Options) error {
 	errCh := make(chan error, len(servers))
 	var workers sync.WaitGroup
 	defer func() {
-		cancelBase()
+		cancelBase(errDaemonStopping)
 		for _, srv := range servers {
 			srv.Close()
 		}
@@ -173,7 +173,7 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	log.Info("team-workerd stopping")
-	cancelBase()
+	cancelBase(errDaemonStopping)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var shutdownErr error

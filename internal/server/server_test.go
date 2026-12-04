@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -141,5 +142,30 @@ func TestEmptyReceiveWaitDoesNotSpinHubVersion(t *testing.T) {
 	after := readHubVersion()
 	if after != before {
 		t.Fatalf("empty inbox receive?wait spun hubVersion from %.0f to %.0f", before, after)
+	}
+}
+
+func TestCanceledRequestLogLevels(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	var buf bytes.Buffer
+	srv := New(st, slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	serve := func(cause error) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(cause)
+		srv.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", "/v1/teams/demo/board", nil))
+	}
+
+	serve(context.Canceled)
+	if strings.Contains(buf.String(), "level=ERROR") || !strings.Contains(buf.String(), `msg="request canceled by client"`) {
+		t.Fatalf("a client hanging up is not a server error:\n%s", buf.String())
+	}
+	buf.Reset()
+	serve(errDaemonStopping)
+	if !strings.Contains(buf.String(), `level=ERROR msg="request failed"`) || !strings.Contains(buf.String(), "shutting down") {
+		t.Fatalf("a request cut by a daemon stop is still an error:\n%s", buf.String())
 	}
 }

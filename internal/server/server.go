@@ -54,6 +54,10 @@ func (h *Hub) Notify() {
 	h.mu.Unlock()
 }
 
+// errDaemonStopping is the cancel cause of request contexts when the daemon
+// stops, so it can be told apart from a client hanging up.
+var errDaemonStopping = errors.New("team-workerd is stopping")
+
 type Server struct {
 	store       *store.Store
 	hub         *Hub
@@ -131,7 +135,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Long polls wait on purpose; only their failures matter.
 	longPoll := r.URL.Query().Get("wait") != ""
+	// A client that hangs up cancels its request too; only a daemon stop
+	// carries errDaemonStopping as the cause.
+	clientGone := r.Context().Err() != nil && !errors.Is(context.Cause(r.Context()), errDaemonStopping)
 	switch {
+	case clientGone:
+		s.log.Debug("request canceled by client", attrs...)
 	case rec.status >= 500:
 		s.log.Error("request failed", attrs...)
 	case rec.status == http.StatusNotFound && r.Method == http.MethodGet:
@@ -744,7 +753,8 @@ func respond(w http.ResponseWriter, v any, err error) {
 		writeJSON(w, http.StatusOK, v)
 		return
 	}
-	// Request contexts end when the daemon shuts down; clients retry on 503.
+	// Request contexts end when the daemon shuts down (clients retry on 503) or
+	// when the client hangs up, in which case nobody reads the reply.
 	if errors.Is(err, context.Canceled) {
 		writeError(w, http.StatusServiceUnavailable, "team-workerd is shutting down")
 		return
