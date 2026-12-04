@@ -54,7 +54,7 @@ RUN case "${TARGETARCH:-amd64}" in \
 # one keeps the large layers above cached. Debian names fd "fdfind".
 RUN apt-get update && apt-get install -y --no-install-recommends \
     iptables iproute2 util-linux xz-utils systemd systemd-sysv dbus procps \
-    jq fd-find make tree file less zip unzip wget rsync sqlite3 lsof openssh-client \
+    jq fd-find make tree file less zip unzip wget rsync sqlite3 lsof openssh-client bubblewrap \
     && ln -sf /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
 # Document and media conversion for agents: LibreOffice (docx/xlsx/pptx to

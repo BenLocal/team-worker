@@ -304,20 +304,7 @@ func Spawn(ctx context.Context, e Env, req Request) (_ Result, err error) {
 		_, _ = c.AgentExitedRun(ctx, req.Team, req.Name, req.RunID, -1)
 		return Result{}, fmt.Errorf("daemon app-server manager is not configured")
 	}
-	initialPrompt := fmt.Sprintf("Begin your work as %s in team %s following your session instructions.", req.Name, req.Team)
-	if strings.TrimSpace(req.Task) != "" {
-		initialPrompt = fmt.Sprintf("Begin your work as %s in team %s. Your assigned task:\n%s", req.Name, req.Team, req.Task)
-	}
-	if req.ResumeID != "" {
-		if req.TaskSet && strings.TrimSpace(req.Task) != "" {
-			initialPrompt = req.Task
-		} else {
-			initialPrompt = fmt.Sprintf(
-				"Session resumed for team %s as %s. Check your inbox and open tasks (`team-worker inbox peek %s`, `team-worker task list %s --owner %s`) and continue your work.",
-				req.Team, req.Name, req.Team, req.Team, req.Name,
-			)
-		}
-	}
+	initialPrompt := initialTurnPrompt(req, CoordinationVersion())
 	startedAt := time.Now()
 	teamName, agentName, runID, userName := req.Team, req.Name, req.RunID, req.User
 	restart := keepAliveRestart{
@@ -479,6 +466,25 @@ func restartAppServerAgent(shutdownCtx context.Context, e Env, r keepAliveRestar
 	}); err != nil {
 		log.Warn("keepalive restart failed", "err", err)
 	}
+}
+
+// initialTurnPrompt builds the first user prompt sent to a freshly spawned or
+// resumed app-server turn. Resumed runs explicitly remind the agent to show
+// and acknowledge the current protocol revision for the new run id.
+func initialTurnPrompt(req Request, protocolVersion string) string {
+	if req.ResumeID != "" {
+		if req.TaskSet && strings.TrimSpace(req.Task) != "" {
+			return req.Task
+		}
+		return fmt.Sprintf(
+			"Session resumed for team %s as %s (run %s). Confirm the current protocol for this run (`team-worker agent protocol show %s %s --run-id \"$TEAM_WORKER_RUN_ID\"`, then `team-worker agent protocol ack %s %s --run-id \"$TEAM_WORKER_RUN_ID\" --version %s`), check your inbox and open tasks (`team-worker inbox peek %s`, `team-worker task list %s --owner %s`), and continue your work.",
+			req.Team, req.Name, req.RunID, req.Team, req.Name, req.Team, req.Name, protocolVersion, req.Team, req.Team, req.Name,
+		)
+	}
+	if strings.TrimSpace(req.Task) != "" {
+		return fmt.Sprintf("Begin your work as %s in team %s. Your assigned task:\n%s", req.Name, req.Team, req.Task)
+	}
+	return fmt.Sprintf("Begin your work as %s in team %s following your session instructions.", req.Name, req.Team)
 }
 
 // BuildMemberInstructions renders the complete per-session developerInstructions

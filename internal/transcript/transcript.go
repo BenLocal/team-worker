@@ -494,6 +494,8 @@ WHERE ended_at != '' AND ended_at < ?
 			if freeCount > 1000 && pageCount > 0 && freeCount*5 >= pageCount {
 				if _, err := s.db.ExecContext(ctx, `VACUUM`); err == nil {
 					stats.Vacuumed = true
+					// VACUUM writes the rebuilt pages into the WAL; truncate it immediately.
+					_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 				}
 			}
 		}
