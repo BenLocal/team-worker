@@ -205,55 +205,8 @@ var errNoMessages = errors.New("no messages available")
 // Receive consumes up to limit messages from an agent's inbox, oldest first.
 // Claiming and deleting happen in one transaction, so a message is delivered once.
 func (s *Store) Receive(ctx context.Context, team, agent, user string, limit int) ([]model.Message, error) {
-	if limit <= 0 {
-		limit = 10
-	}
-	rdb := s.readDB()
-	if err := requireTeam(ctx, rdb, team); err != nil {
-		return nil, err
-	}
-	inbox, err := resolveInbox(ctx, rdb, team, agent, user)
-	if err != nil {
-		return nil, err
-	}
-	var hasMsg bool
-	if err := rdb.QueryRowContext(ctx,
-		"SELECT EXISTS(SELECT 1 FROM messages WHERE team = ? AND inbox = ?)", team, inbox).Scan(&hasMsg); err != nil {
-		return nil, err
-	}
-	if !hasMsg {
-		return []model.Message{}, nil
-	}
-	var msgs []model.Message
-	err = s.write(ctx, func(tx *sql.Tx) error {
-		if err := requireTeam(ctx, tx, team); err != nil {
-			return err
-		}
-		inbox, err := resolveInbox(ctx, tx, team, agent, user)
-		if err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx,
-			`DELETE FROM messages WHERE id IN (
-			   SELECT id FROM messages WHERE team = ? AND inbox = ? ORDER BY id LIMIT ?
-			 ) RETURNING id, body`,
-			team, inbox, limit)
-		if err != nil {
-			return err
-		}
-		msgs, err = scanMessages(rows)
-		if err != nil {
-			return err
-		}
-		if len(msgs) == 0 {
-			return errNoMessages
-		}
-		return nil
-	})
-	if errors.Is(err, errNoMessages) {
-		return []model.Message{}, nil
-	}
-	return msgs, err
+	claim, err := s.claimInbox(ctx, team, agent, user, limit)
+	return claim.messages, err
 }
 
 // ReceiveWith consumes up to limit messages like Receive and hands them to
@@ -261,88 +214,21 @@ func (s *Store) Receive(ctx context.Context, team, agent, user string, limit int
 // into the inbox under their old ids, so they keep their place ahead of
 // newer ones, and the error is returned.
 func (s *Store) ReceiveWith(ctx context.Context, team, agent, user string, limit int, handle func([]model.Message) error) error {
-	if limit <= 0 {
-		limit = 10
-	}
-	rdb := s.readDB()
-	if err := requireTeam(ctx, rdb, team); err != nil {
+	claim, err := s.claimInbox(ctx, team, agent, user, limit)
+	if err != nil || len(claim.messages) == 0 {
 		return err
 	}
-	inbox, err := resolveInbox(ctx, rdb, team, agent, user)
-	if err != nil {
-		return err
-	}
-	var hasMsg bool
-	if err := rdb.QueryRowContext(ctx,
-		"SELECT EXISTS(SELECT 1 FROM messages WHERE team = ? AND inbox = ?)", team, inbox).Scan(&hasMsg); err != nil {
-		return err
-	}
-	if !hasMsg {
-		return nil
-	}
-	type claimed struct {
-		id              int64
-		body, createdAt string
-	}
-	var rows []claimed
-	var msgs []model.Message
-	err = s.write(ctx, func(tx *sql.Tx) error {
-		if err := requireTeam(ctx, tx, team); err != nil {
-			return err
-		}
-		var err error
-		if inbox, err = resolveInbox(ctx, tx, team, agent, user); err != nil {
-			return err
-		}
-		result, err := tx.QueryContext(ctx,
-			`DELETE FROM messages WHERE id IN (
-			   SELECT id FROM messages WHERE team = ? AND inbox = ? ORDER BY id LIMIT ?
-			 ) RETURNING id, body, created_at`,
-			team, inbox, limit)
-		if err != nil {
-			return err
-		}
-		defer result.Close()
-		for result.Next() {
-			var c claimed
-			if err := result.Scan(&c.id, &c.body, &c.createdAt); err != nil {
-				return err
-			}
-			rows = append(rows, c)
-		}
-		if err := result.Err(); err != nil {
-			return err
-		}
-		if len(rows) == 0 {
-			return errNoMessages
-		}
-		// Decoding inside the transaction rolls the claim back on bad data.
-		sort.Slice(rows, func(i, j int) bool { return rows[i].id < rows[j].id })
-		msgs = make([]model.Message, len(rows))
-		for i, c := range rows {
-			if err := json.Unmarshal([]byte(c.body), &msgs[i]); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if errors.Is(err, errNoMessages) {
-		return nil
-	}
-	if err != nil || len(rows) == 0 {
-		return err
-	}
-	handleErr := handle(msgs)
+	handleErr := handle(claim.messages)
 	if handleErr == nil {
 		return nil
 	}
 	// Put them back even when the caller is shutting down.
 	restoreCtx := context.WithoutCancel(ctx)
 	restoreErr := s.write(restoreCtx, func(tx *sql.Tx) error {
-		for _, c := range rows {
+		for _, c := range claim.rows {
 			if _, err := tx.ExecContext(restoreCtx,
 				"INSERT INTO messages (id, team, inbox, body, created_at) VALUES (?, ?, ?, ?, ?)",
-				c.id, team, inbox, c.body, c.createdAt); err != nil {
+				c.id, team, claim.inbox, c.body, c.createdAt); err != nil {
 				return err
 			}
 		}
@@ -352,6 +238,87 @@ func (s *Store) ReceiveWith(ctx context.Context, team, agent, user string, limit
 		return errors.Join(handleErr, fmt.Errorf("return messages to the inbox: %w", restoreErr))
 	}
 	return handleErr
+}
+
+type inboxMessage struct {
+	id              int64
+	body, createdAt string
+}
+
+type inboxClaim struct {
+	inbox    string
+	rows     []inboxMessage
+	messages []model.Message
+}
+
+func (s *Store) claimInbox(ctx context.Context, team, agent, user string, limit int) (inboxClaim, error) {
+	var claim inboxClaim
+	if limit <= 0 {
+		limit = 10
+	}
+	rdb := s.readDB()
+	if err := requireTeam(ctx, rdb, team); err != nil {
+		return claim, err
+	}
+	inbox, err := resolveInbox(ctx, rdb, team, agent, user)
+	if err != nil {
+		return claim, err
+	}
+	var hasMsg bool
+	if err := rdb.QueryRowContext(ctx,
+		"SELECT EXISTS(SELECT 1 FROM messages WHERE team = ? AND inbox = ?)", team, inbox).Scan(&hasMsg); err != nil {
+		return claim, err
+	}
+	if !hasMsg {
+		claim.messages = []model.Message{}
+		return claim, nil
+	}
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		if err := requireTeam(ctx, tx, team); err != nil {
+			return err
+		}
+		var err error
+		if claim.inbox, err = resolveInbox(ctx, tx, team, agent, user); err != nil {
+			return err
+		}
+		result, err := tx.QueryContext(ctx,
+			`DELETE FROM messages WHERE id IN (
+			   SELECT id FROM messages WHERE team = ? AND inbox = ? ORDER BY id LIMIT ?
+			 ) RETURNING id, body, created_at`,
+			team, claim.inbox, limit)
+		if err != nil {
+			return err
+		}
+		defer result.Close()
+		for result.Next() {
+			var c inboxMessage
+			if err := result.Scan(&c.id, &c.body, &c.createdAt); err != nil {
+				return err
+			}
+			claim.rows = append(claim.rows, c)
+		}
+		if err := result.Err(); err != nil {
+			return err
+		}
+		if len(claim.rows) == 0 {
+			return errNoMessages
+		}
+		// Decoding inside the transaction rolls the claim back on bad data.
+		sort.Slice(claim.rows, func(i, j int) bool { return claim.rows[i].id < claim.rows[j].id })
+		msgs := make([]model.Message, len(claim.rows))
+		for i, c := range claim.rows {
+			if err := json.Unmarshal([]byte(c.body), &msgs[i]); err != nil {
+				return err
+			}
+		}
+		claim.messages = msgs
+		return nil
+	})
+	if errors.Is(err, errNoMessages) {
+		claim.messages = []model.Message{}
+		err = nil
+	}
+	return claim, err
 }
 
 // Peek returns pending messages without consuming them.
