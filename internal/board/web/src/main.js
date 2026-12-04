@@ -1,6 +1,6 @@
 import "@fontsource-variable/jetbrains-mono";
 import "./style.css";
-import { AgentTerminal, describe, selectCard, setBoardHost } from "./terminals.js";
+import { AgentTerminal, describe, setBoardHost } from "./terminals.js";
 import { openMemberPrompt, openTeamPrompt } from "./prompt-dialog.js";
 import { workLabel, activityLabel, protocolLabel } from "./member-work.js";
 import { openServiceKeys } from "./service-keys.js";
@@ -398,7 +398,7 @@ function renderRail() {
   $("teams").replaceChildren(...rows.map(teamRow));
 }
 document.addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !e.target.closest?.(".term-host")) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     startSearch();
   } else if (e.key === "Escape") closeMenu();
@@ -1064,7 +1064,6 @@ function renderTerminals(board) {
     }
     const card = terms.get(m.name);
     card.element.classList.toggle("solo", single);
-    if (single) selectCard(card);
   }
   // Cards keep the members' order when the grid fills in around the one shown.
   const order = board.members.filter((m) => terms.has(m.name)).map((m) => terms.get(m.name).element);
@@ -1090,7 +1089,7 @@ function renderTermBar(board, current) {
       showBadge ? el("span", { class: "agent-state " + cls }, badge) : null,
       m.inboxCount ? el("em", { title: `${m.inboxCount} unread messages` }, String(m.inboxCount)) : null);
     }))
-    : el("p", { class: "intro" }, "Live Codex conversations with bounded history from transcripts.db. Tool calls collapse automatically; type below to message an agent or click Stop to interrupt."),
+    : el("p", { class: "intro" }, "Read-only live Codex conversations with bounded history from transcripts.db. Tool calls collapse automatically."),
     layout);
 }
 function setTermLayout(layout) {
@@ -1117,7 +1116,7 @@ function showTerminal(team, name) {
   const board = state.boards[team];
   if (board) renderTerminals(board);
   const card = terms.get(name);
-  if (card) { selectCard(card); card.element.scrollIntoView({ block: "nearest" }); }
+  if (card) card.element.scrollIntoView({ block: "nearest" });
 }
 window.addEventListener("pagehide", disposeTerminals);
 $("rail-toggle").addEventListener("click", () => setRail(!state.railOpen));

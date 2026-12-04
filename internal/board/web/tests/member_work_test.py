@@ -34,7 +34,7 @@ def main():
                 {
                     "name": name,
                     "runId": name + "-run",
-                    "backend": "subprocess",
+                    "backend": "app-server",
                     "pid": os.getpid(),
                     "target": str(log),
                 },

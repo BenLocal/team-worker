@@ -6,8 +6,6 @@ import { workLabel, activityLabel, protocolLabel } from "./member-work.js";
 import { openMemberPrompt } from "./prompt-dialog.js";
 import { StreamdownHost } from "./streamdown-host.js";
 
-export const initTerminals = () => Promise.resolve();
-
 const DEFAULT_HISTORY_LIMIT = 120;
 const MAX_HISTORY_LIMIT = 1000;
 const MAX_RENDERED_ITEMS = 1000;
@@ -20,17 +18,6 @@ async function request(path, payload) {
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
 }
-
-let selected = null;
-export function selectCard(card) {
-  if (selected === card) return;
-  selected?.element.classList.remove("selected");
-  selected = card;
-  card?.element.classList.add("selected");
-}
-document.addEventListener("pointerdown", (event) => {
-  if (!event.target.closest?.(".term-card")) selectCard(null);
-}, { capture: true });
 
 let boardHost = { terminals: true };
 export function setBoardHost(h) { boardHost = h || boardHost; }
@@ -103,6 +90,9 @@ export class AgentTerminal {
     this.disposed = false;
     this.retryDelay = 1000;
     this.autoScroll = true;
+    this.programmaticScroll = false;
+    this.scrollRaf = null;
+    this.scrollClearRaf = null;
     this.historyLimit = DEFAULT_HISTORY_LIMIT;
     this.ws = null;
     this.retryTimer = null;
@@ -116,7 +106,7 @@ export class AgentTerminal {
     // Stream events held while the transcript reloads after (re)connecting.
     this.buffered = null;
     this.transcriptSeq = 0;
-    this.streamdown = new StreamdownHost();
+    this.streamdown = new StreamdownHost(() => this.onContentGrowth());
 
     this.element = document.createElement("section");
     this.element.className = "term-card conv-card";
@@ -163,8 +153,6 @@ export class AgentTerminal {
 
     this.element.querySelector(".term-name").textContent = member.name;
     this.promptButton.addEventListener("click", () => openMemberPrompt(this.team, this.member.name, this.member.user, this.promptButton));
-    this.element.addEventListener("pointerdown", () => selectCard(this));
-    this.element.addEventListener("focusin", () => selectCard(this));
     this.element.querySelector(".reconnect").addEventListener("click", () => {
       if (this.state.live) this.connect();
       else this.loadTranscript();
@@ -176,7 +164,7 @@ export class AgentTerminal {
     this.element.querySelector(".expand").addEventListener("click", async () => {
       try {
         if (document.fullscreenElement === this.element) await document.exitFullscreen();
-        else { selectCard(this); await this.element.requestFullscreen(); }
+        else await this.element.requestFullscreen();
       } catch (error) {
         this.error.textContent = error.message;
       }
@@ -187,11 +175,37 @@ export class AgentTerminal {
       this.scrollToBottom();
     });
 
+    const cancelProgrammaticScroll = () => {
+      this.programmaticScroll = false;
+      if (this.scrollRaf !== null) {
+        cancelAnimationFrame(this.scrollRaf);
+        this.scrollRaf = null;
+      }
+      if (this.scrollClearRaf !== null) {
+        cancelAnimationFrame(this.scrollClearRaf);
+        this.scrollClearRaf = null;
+      }
+    };
+    this.viewport.addEventListener("wheel", (e) => {
+      if (e.deltaY < 0) cancelProgrammaticScroll();
+    }, { passive: true });
+    this.viewport.addEventListener("touchstart", cancelProgrammaticScroll, { passive: true });
+    this.viewport.addEventListener("pointerdown", cancelProgrammaticScroll, { passive: true });
+
     this.viewport.addEventListener("scroll", () => {
+      if (this.programmaticScroll) return;
       const gap = this.viewport.scrollHeight - this.viewport.scrollTop - this.viewport.clientHeight;
       this.autoScroll = gap < 40;
       this.jumpBtn.hidden = this.autoScroll;
-    });
+    }, { passive: true });
+
+    this.resizeObserver = typeof ResizeObserver === "function"
+      ? new ResizeObserver(() => this.onContentGrowth())
+      : null;
+    if (this.resizeObserver) {
+      this.resizeObserver.observe(this.feed);
+      this.resizeObserver.observe(this.viewport);
+    }
 
     this.update(member, tasks);
     // A live card loads its transcript once the stream is connected.
@@ -202,12 +216,35 @@ export class AgentTerminal {
     }
   }
 
+  onContentGrowth() {
+    if (!this.disposed && this.autoScroll) this.scrollToBottom();
+  }
+
   refit() {
     if (this.autoScroll) this.scrollToBottom();
   }
 
   scrollToBottom() {
+    if (this.disposed) return;
+    this.programmaticScroll = true;
     this.viewport.scrollTop = this.viewport.scrollHeight;
+    if (this.scrollRaf !== null) cancelAnimationFrame(this.scrollRaf);
+    if (this.scrollClearRaf !== null) {
+      cancelAnimationFrame(this.scrollClearRaf);
+      this.scrollClearRaf = null;
+    }
+    this.scrollRaf = requestAnimationFrame(() => {
+      this.scrollRaf = null;
+      if (this.disposed) return;
+      if (this.autoScroll) {
+        this.viewport.scrollTop = this.viewport.scrollHeight;
+        this.jumpBtn.hidden = true;
+      }
+      this.scrollClearRaf = requestAnimationFrame(() => {
+        this.scrollClearRaf = null;
+        this.programmaticScroll = false;
+      });
+    });
   }
 
   update(member, tasks) {
@@ -768,10 +805,21 @@ export class AgentTerminal {
   dispose() {
     this.disposed = true;
     this.generation++;
+    if (this.scrollRaf !== null) {
+      cancelAnimationFrame(this.scrollRaf);
+      this.scrollRaf = null;
+    }
+    if (this.scrollClearRaf !== null) {
+      cancelAnimationFrame(this.scrollClearRaf);
+      this.scrollClearRaf = null;
+    }
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
     this.closeWS();
     this.stopPoll();
     this.streamdown.dispose();
     this.element.remove();
-    if (selected === this) selectCard(null);
   }
 }

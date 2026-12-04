@@ -1,9 +1,11 @@
 import { defineConfig } from "vite";
+import tailwindcss from "@tailwindcss/vite";
 
 // The board is served under any prefix (for example /team-worker/ behind
 // nginx), so every asset and API URL stays relative to the page.
 export default defineConfig({
   base: "./",
+  plugins: [tailwindcss()],
   build: {
     outDir: "../dist",
     emptyOutDir: true,

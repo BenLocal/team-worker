@@ -1,0 +1,133 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@source "../node_modules/streamdown/dist/*.js";
+
+/* Match the board's light/dark theme toggle and system preference. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --sd-background: #18181b;
+    --sd-foreground: #ededf1;
+    --sd-card: #232327;
+    --sd-card-foreground: #ededf1;
+    --sd-popover: #232327;
+    --sd-popover-foreground: #ededf1;
+    --sd-primary: #a5b4fc;
+    --sd-primary-foreground: #14142a;
+    --sd-secondary: #2d2d33;
+    --sd-secondary-foreground: #ededf1;
+    --sd-muted: #2a2a30;
+    --sd-muted-foreground: #9a9aa6;
+    --sd-accent: #31313a;
+    --sd-accent-foreground: #ededf1;
+    --sd-border: #333339;
+    --sd-input: #333339;
+    --sd-ring: #a5b4fc;
+    --sd-sidebar: #141418;
+  }
+}
+
+:root {
+  --sd-background: #ffffff;
+  --sd-foreground: #1c1c21;
+  --sd-card: #ffffff;
+  --sd-card-foreground: #1c1c21;
+  --sd-popover: #ffffff;
+  --sd-popover-foreground: #1c1c21;
+  --sd-primary: #4f46e5;
+  --sd-primary-foreground: #ffffff;
+  --sd-secondary: #f1f1f4;
+  --sd-secondary-foreground: #1c1c21;
+  --sd-muted: #f4f4f6;
+  --sd-muted-foreground: #63636b;
+  --sd-accent: #ececf2;
+  --sd-accent-foreground: #1c1c21;
+  --sd-border: #e3e3e8;
+  --sd-input: #e3e3e8;
+  --sd-ring: #4f46e5;
+  --sd-sidebar: #f6f6f9;
+  --sd-radius: 0.625rem;
+}
+
+:root[data-theme="dark"] {
+  --sd-background: #18181b;
+  --sd-foreground: #ededf1;
+  --sd-card: #232327;
+  --sd-card-foreground: #ededf1;
+  --sd-popover: #232327;
+  --sd-popover-foreground: #ededf1;
+  --sd-primary: #a5b4fc;
+  --sd-primary-foreground: #14142a;
+  --sd-secondary: #2d2d33;
+  --sd-secondary-foreground: #ededf1;
+  --sd-muted: #2a2a30;
+  --sd-muted-foreground: #9a9aa6;
+  --sd-accent: #31313a;
+  --sd-accent-foreground: #ededf1;
+  --sd-border: #333339;
+  --sd-input: #333339;
+  --sd-ring: #a5b4fc;
+  --sd-sidebar: #141418;
+}
+
+@theme inline {
+  --color-background: var(--sd-background);
+  --color-foreground: var(--sd-foreground);
+  --color-card: var(--sd-card);
+  --color-card-foreground: var(--sd-card-foreground);
+  --color-popover: var(--sd-popover);
+  --color-popover-foreground: var(--sd-popover-foreground);
+  --color-primary: var(--sd-primary);
+  --color-primary-foreground: var(--sd-primary-foreground);
+  --color-secondary: var(--sd-secondary);
+  --color-secondary-foreground: var(--sd-secondary-foreground);
+  --color-muted: var(--sd-muted);
+  --color-muted-foreground: var(--sd-muted-foreground);
+  --color-accent: var(--sd-accent);
+  --color-accent-foreground: var(--sd-accent-foreground);
+  --color-border: var(--sd-border);
+  --color-input: var(--sd-input);
+  --color-ring: var(--sd-ring);
+  --color-sidebar: var(--sd-sidebar);
+  --radius-sm: calc(var(--sd-radius) - 4px);
+  --radius-md: calc(var(--sd-radius) - 2px);
+  --radius-lg: var(--sd-radius);
+  --radius-xl: calc(var(--sd-radius) + 4px);
+  --font-mono: var(--mono);
+  --font-sans: var(--font);
+}
+
+/* Activate Shiki dark-theme colors when system dark mode is active without [data-theme="light"]. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) [data-streamdown="code-block-body"] pre {
+    background-color: var(--shiki-dark-bg, var(--sdm-bg, inherit)) !important;
+  }
+  :root:not([data-theme="light"]) [data-streamdown="code-block-body"] code span {
+    color: var(--shiki-dark, var(--sdm-c, inherit));
+  }
+}
+
+:root[data-theme="dark"] [data-streamdown="code-block-body"] pre {
+  background-color: var(--shiki-dark-bg, var(--sdm-bg, inherit)) !important;
+}
+:root[data-theme="dark"] [data-streamdown="code-block-body"] code span {
+  color: var(--shiki-dark, var(--sdm-c, inherit));
+}
+
+/* Keep Streamdown buttons clean without browser default borders/backgrounds. */
+.tw-streamdown button,
+[data-streamdown="table-wrapper"] button,
+[data-streamdown="code-block"] button {
+  background-color: transparent;
+  border: 0;
+}
+.tw-streamdown [data-streamdown="code-block-body"] pre {
+  margin: 0;
+}
+.tw-streamdown > :first-child {
+  margin-top: 0;
+}
+.tw-streamdown > :last-child {
+  margin-bottom: 0;
+}
