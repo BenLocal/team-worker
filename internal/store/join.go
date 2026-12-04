@@ -92,7 +92,7 @@ func (s *Store) GetJoinRequest(ctx context.Context, team, id string) (model.Join
 	if err := validate(team, "team name"); err != nil {
 		return model.JoinRequest{}, err
 	}
-	return getJoinRequest(ctx, s.db, team, id)
+	return getJoinRequest(ctx, s.readDB(), team, id)
 }
 
 func getJoinRequest(ctx context.Context, q queryer, team, id string) (model.JoinRequest, error) {
@@ -106,7 +106,8 @@ func getJoinRequest(ctx context.Context, q queryer, team, id string) (model.Join
 
 // ListJoinRequests returns a team's requests, oldest first, optionally of one status.
 func (s *Store) ListJoinRequests(ctx context.Context, team string, status model.JoinStatus) ([]model.JoinRequest, error) {
-	if err := requireTeam(ctx, s.db, team); err != nil {
+	rdb := s.readDB()
+	if err := requireTeam(ctx, rdb, team); err != nil {
 		return nil, err
 	}
 	switch status {
@@ -114,7 +115,7 @@ func (s *Store) ListJoinRequests(ctx context.Context, team string, status model.
 	default:
 		return nil, invalidf("Invalid join request status '%s'", status)
 	}
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := rdb.QueryContext(ctx,
 		"SELECT "+joinColumns+" FROM join_requests WHERE team = ? AND (? = '' OR status = ?) ORDER BY created_at, id",
 		team, status, status)
 	if err != nil {

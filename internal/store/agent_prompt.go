@@ -14,7 +14,7 @@ const MaxAgentPromptLength = maxTeamPromptLength
 
 // AgentPrompt returns the instructions of one member, including unstarted members.
 func (s *Store) AgentPrompt(ctx context.Context, team, name, user string) (string, error) {
-	return agentPrompt(ctx, s.db, team, name, user)
+	return agentPrompt(ctx, s.readDB(), team, name, user)
 }
 
 func agentPrompt(ctx context.Context, q queryer, team, name, user string) (string, error) {

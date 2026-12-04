@@ -117,10 +117,11 @@ func resolveHarness(ctx context.Context, q queryer, team, id string) (model.Harn
 
 // ListHarness returns a team's runs, newest first.
 func (s *Store) ListHarness(ctx context.Context, team string) ([]model.HarnessRun, error) {
-	if err := requireTeam(ctx, s.db, team); err != nil {
+	rdb := s.readDB()
+	if err := requireTeam(ctx, rdb, team); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT "+harnessColumns+" FROM harness_runs WHERE team = ? ORDER BY created_at DESC, rowid DESC", team)
+	rows, err := rdb.QueryContext(ctx, "SELECT "+harnessColumns+" FROM harness_runs WHERE team = ? ORDER BY created_at DESC, rowid DESC", team)
 	if err != nil {
 		return nil, err
 	}
@@ -138,11 +139,12 @@ func (s *Store) ListHarness(ctx context.Context, team string) ([]model.HarnessRu
 
 // HarnessStatus returns a run with its current gate state.
 func (s *Store) HarnessStatus(ctx context.Context, team, id string) (model.HarnessStatus, error) {
-	r, err := resolveHarness(ctx, s.db, team, id)
+	rdb := s.readDB()
+	r, err := resolveHarness(ctx, rdb, team, id)
 	if err != nil {
 		return model.HarnessStatus{}, err
 	}
-	return harnessStatus(ctx, s.db, r)
+	return harnessStatus(ctx, rdb, r)
 }
 
 func harnessStatus(ctx context.Context, q queryer, r model.HarnessRun) (model.HarnessStatus, error) {

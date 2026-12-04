@@ -123,10 +123,11 @@ func (s *Store) DecidePlan(ctx context.Context, team, id string, approve bool, i
 }
 
 func (s *Store) GetPlan(ctx context.Context, team, id string) (model.Plan, error) {
-	if err := requireTeam(ctx, s.db, team); err != nil {
+	rdb := s.readDB()
+	if err := requireTeam(ctx, rdb, team); err != nil {
 		return model.Plan{}, err
 	}
-	return getPlan(ctx, s.db, team, id)
+	return getPlan(ctx, rdb, team, id)
 }
 
 func getPlan(ctx context.Context, q queryer, team, id string) (model.Plan, error) {
@@ -143,7 +144,8 @@ func (s *Store) ListPlans(ctx context.Context, team, agent string, status model.
 	if status != "" && !model.ValidPlanStatus(status) {
 		return nil, invalidf("Invalid plan status '%s'; use pending, approved or rejected", status)
 	}
-	if err := requireTeam(ctx, s.db, team); err != nil {
+	rdb := s.readDB()
+	if err := requireTeam(ctx, rdb, team); err != nil {
 		return nil, err
 	}
 	query := "SELECT " + planColumns + " FROM plans WHERE team = ?"
@@ -156,7 +158,7 @@ func (s *Store) ListPlans(ctx context.Context, team, agent string, status model.
 		query += " AND status = ?"
 		args = append(args, status)
 	}
-	rows, err := s.db.QueryContext(ctx, query+" ORDER BY created_at, id", args...)
+	rows, err := rdb.QueryContext(ctx, query+" ORDER BY created_at, id", args...)
 	if err != nil {
 		return nil, err
 	}

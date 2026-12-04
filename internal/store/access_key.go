@@ -38,6 +38,6 @@ func (s *Store) EnsureAccessKey(ctx context.Context, override string) (string, e
 
 func (s *Store) AccessKey(ctx context.Context) (string, error) {
 	var key string
-	err := s.db.QueryRowContext(ctx, "SELECT value FROM settings WHERE name = ?", "access_key").Scan(&key)
+	err := s.readDB().QueryRowContext(ctx, "SELECT value FROM settings WHERE name = ?", "access_key").Scan(&key)
 	return key, err
 }

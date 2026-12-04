@@ -446,9 +446,13 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	team, id := r.PathValue("team"), r.PathValue("id")
-	before, _ := s.store.GetTask(r.Context(), team, id)
+	var before model.Task
+	logEnabled := s.log.Enabled(r.Context(), slog.LevelInfo)
+	if logEnabled {
+		before, _ = s.store.GetTask(r.Context(), team, id)
+	}
 	task, err := s.store.UpdateTask(r.Context(), team, id, in)
-	if err == nil {
+	if err == nil && logEnabled {
 		s.logTaskUpdate(team, before, task, in.Caller)
 	}
 	respond(w, task, err)

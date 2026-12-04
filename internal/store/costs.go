@@ -82,10 +82,11 @@ func (s *Store) RecordSessionUsage(ctx context.Context, team string, e model.Cos
 // agent's; the summary always covers the whole team, as in ClawTeam.
 func (s *Store) Costs(ctx context.Context, team, agent string) (model.CostView, error) {
 	view := model.CostView{Events: []model.CostEvent{}}
-	if err := requireTeam(ctx, s.db, team); err != nil {
+	rdb := s.readDB()
+	if err := requireTeam(ctx, rdb, team); err != nil {
 		return view, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT "+costColumns+" FROM cost_events WHERE team = ? ORDER BY reported_at, rowid", team)
+	rows, err := rdb.QueryContext(ctx, "SELECT "+costColumns+" FROM cost_events WHERE team = ? ORDER BY reported_at, rowid", team)
 	if err != nil {
 		return view, err
 	}
@@ -113,17 +114,18 @@ func (s *Store) Costs(ctx context.Context, team, agent string) (model.CostView, 
 		return view, err
 	}
 	view.Summary = sum
-	b, err := budget(ctx, s.db, team)
+	b, err := budget(ctx, rdb, team)
 	view.BudgetCents, view.BudgetEnforce = b.BudgetCents, b.Enforce
 	return view, err
 }
 
 // Budget reports a team's limit and spending.
 func (s *Store) Budget(ctx context.Context, team string) (model.Budget, error) {
-	if err := requireTeam(ctx, s.db, team); err != nil {
+	rdb := s.readDB()
+	if err := requireTeam(ctx, rdb, team); err != nil {
 		return model.Budget{}, err
 	}
-	return budget(ctx, s.db, team)
+	return budget(ctx, rdb, team)
 }
 
 // SetBudget sets the limit in cents (0 is unlimited) and whether reaching it

@@ -45,7 +45,7 @@ func (s *Store) SaveSession(ctx context.Context, session model.Session) (model.S
 func (s *Store) GetSession(ctx context.Context, team, name, user string) (model.Session, error) {
 	var out model.Session
 	var data string
-	err := s.db.QueryRowContext(ctx, "SELECT data FROM sessions WHERE team = ? AND agent = ? AND user_name = ?", team, name, user).Scan(&data)
+	err := s.readDB().QueryRowContext(ctx, "SELECT data FROM sessions WHERE team = ? AND agent = ? AND user_name = ?", team, name, user).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, notFoundf("No saved session for '%s'", name)
 	}
@@ -132,7 +132,7 @@ func (s *Store) StopTeamAgents(ctx context.Context, team string) ([]model.Agent,
 // Sessions returns every saved session without a user, keyed by team and
 // agent ("team/agent"), in one query.
 func (s *Store) Sessions(ctx context.Context) (map[string]model.Session, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT team, agent, data FROM sessions WHERE user_name = ''")
+	rows, err := s.readDB().QueryContext(ctx, "SELECT team, agent, data FROM sessions WHERE user_name = ''")
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +154,7 @@ func (s *Store) Sessions(ctx context.Context) (map[string]model.Session, error) 
 
 // AllSessions returns saved sessions in one query, including user-scoped members.
 func (s *Store) AllSessions(ctx context.Context) ([]model.Session, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT data FROM sessions ORDER BY team, user_name, agent")
+	rows, err := s.readDB().QueryContext(ctx, "SELECT data FROM sessions ORDER BY team, user_name, agent")
 	if err != nil {
 		return nil, err
 	}

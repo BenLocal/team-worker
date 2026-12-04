@@ -346,6 +346,10 @@ func (s *Store) MessageLog(ctx context.Context, team string, limit int, from str
 	if err := requireTeam(ctx, rdb, team); err != nil {
 		return nil, err
 	}
+	return messageLog(ctx, rdb, team, limit, from)
+}
+
+func messageLog(ctx context.Context, rdb queryer, team string, limit int, from string) ([]model.Message, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -379,13 +383,27 @@ type MessageLogPage struct {
 // MessageLogAfter reads the append-only message log without changing any inbox.
 func (s *Store) MessageLogAfter(ctx context.Context, team, cursor string, limit int, includeChatEvents bool) (MessageLogPage, error) {
 	page := MessageLogPage{Items: []MessageLogEntry{}, NextCursor: cursor}
-	rdb := s.readDB()
-	if err := requireTeam(ctx, rdb, team); err != nil {
+	if err := validate(team, "team name"); err != nil {
 		return page, err
 	}
+	rdb := s.readDB()
 	if cursor == "latest" {
+		query := "SELECT id FROM events WHERE team=? AND kind='message' ORDER BY id DESC LIMIT 1"
+		if includeChatEvents {
+			query = "SELECT id FROM events WHERE team=? AND kind IN ('message', 'chat-event') ORDER BY id DESC LIMIT 1"
+		}
+		stmt, err := s.readStmt(ctx, query)
+		if err != nil {
+			return page, err
+		}
 		var id int64
-		err := rdb.QueryRowContext(ctx, "SELECT COALESCE(MAX(id),0) FROM events WHERE team=? AND (kind='message' OR (kind='chat-event' AND ?))", team, includeChatEvents).Scan(&id)
+		err = stmt.QueryRowContext(ctx, team).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			if teamErr := requireTeam(ctx, rdb, team); teamErr != nil {
+				return page, teamErr
+			}
+			err = nil
+		}
 		page.NextCursor = strconv.FormatInt(id, 10)
 		return page, err
 	}
@@ -397,8 +415,15 @@ func (s *Store) MessageLogAfter(ctx context.Context, team, cursor string, limit 
 		limit = 50
 	}
 	limit = min(limit, 500)
-	rows, err := rdb.QueryContext(ctx, "SELECT id,kind,body FROM events WHERE team=? AND (kind='message' OR (kind='chat-event' AND ?)) AND id>? ORDER BY id LIMIT ?",
-		team, includeChatEvents, after, limit+1)
+	query := "SELECT id,kind,body FROM events WHERE team=? AND kind='message' AND id>? ORDER BY id LIMIT ?"
+	if includeChatEvents {
+		query = "SELECT id,kind,body FROM events WHERE team=? AND kind IN ('message', 'chat-event') AND id>? ORDER BY id LIMIT ?"
+	}
+	stmt, err := s.readStmt(ctx, query)
+	if err != nil {
+		return page, err
+	}
+	rows, err := stmt.QueryContext(ctx, team, after, limit+1)
 	if err != nil {
 		return page, err
 	}
@@ -425,7 +450,15 @@ func (s *Store) MessageLogAfter(ctx context.Context, team, cursor string, limit 
 		page.NextCursor = entry.ID
 		page.Items = append(page.Items, entry)
 	}
-	return page, rows.Err()
+	if err := rows.Err(); err != nil {
+		return page, err
+	}
+	if len(page.Items) == 0 {
+		if err := requireTeam(ctx, rdb, team); err != nil {
+			return page, err
+		}
+	}
+	return page, nil
 }
 
 // scanMessages decodes (id, body) rows and returns them in id order.

@@ -8,7 +8,7 @@ import (
 
 func (s *Store) ChatAssistantSession(ctx context.Context, key string) (string, error) {
 	var threadID string
-	err := s.db.QueryRowContext(ctx, "SELECT codex_thread_id FROM chat_assistant_sessions WHERE session_key=?", key).Scan(&threadID)
+	err := s.readDB().QueryRowContext(ctx, "SELECT codex_thread_id FROM chat_assistant_sessions WHERE session_key=?", key).Scan(&threadID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

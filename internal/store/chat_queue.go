@@ -48,7 +48,7 @@ func (s *Store) EnqueueChatPage(ctx context.Context, account, bindingID, cursor 
 
 func (s *Store) ChatCursor(ctx context.Context, bindingID, start string) (string, error) {
 	var cursor string
-	err := s.db.QueryRowContext(ctx, "SELECT cursor FROM chat_cursors WHERE binding_id=?", bindingID).Scan(&cursor)
+	err := s.readDB().QueryRowContext(ctx, "SELECT cursor FROM chat_cursors WHERE binding_id=?", bindingID).Scan(&cursor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return start, nil
 	}
@@ -56,7 +56,7 @@ func (s *Store) ChatCursor(ctx context.Context, bindingID, start string) (string
 }
 
 func (s *Store) PendingChatJobs(ctx context.Context, account, kind, bindingID string) ([]ChatJob, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,binding_id,kind,payload,attempts,request_id,queued_at FROM chat_jobs
+	rows, err := s.readDB().QueryContext(ctx, `SELECT id,binding_id,kind,payload,attempts,request_id,queued_at FROM chat_jobs
 		WHERE account=? AND kind=? AND (?='' OR binding_id=?) AND state='pending' AND ready_at<=?
 		ORDER BY rowid LIMIT 20`, account, kind, bindingID, bindingID, s.Now().Unix())
 	if err != nil {

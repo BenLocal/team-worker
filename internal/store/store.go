@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -64,6 +66,11 @@ type ProbeFunc func(a model.Agent) (alive, known bool)
 type Store struct {
 	db  *sql.DB
 	rdb *sql.DB
+	// hookCount caches the number of configured event hooks so emit can skip
+	// SQL and JSON marshaling when no hooks are installed.
+	hookCount atomic.Int64
+	stmtMu    sync.RWMutex
+	readStmts map[string]*sql.Stmt
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
 	// OnChange runs after every committed write.
@@ -79,11 +86,38 @@ func (s *Store) readDB() *sql.DB {
 	return s.db
 }
 
+// readStmt returns a cached prepared statement on readDB for fixed SQL templates.
+func (s *Store) readStmt(ctx context.Context, query string) (*sql.Stmt, error) {
+	s.stmtMu.RLock()
+	stmt := s.readStmts[query]
+	s.stmtMu.RUnlock()
+	if stmt != nil {
+		return stmt, nil
+	}
+	prepared, err := s.readDB().PrepareContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	s.stmtMu.Lock()
+	if s.readStmts == nil {
+		s.readStmts = map[string]*sql.Stmt{}
+	}
+	if existing := s.readStmts[query]; existing != nil {
+		s.stmtMu.Unlock()
+		prepared.Close()
+		return existing, nil
+	}
+	s.readStmts[query] = prepared
+	s.stmtMu.Unlock()
+	return prepared, nil
+}
+
 func Open(path string) (*Store, error) {
 	location := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
 	dsn := location.String() +
 		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)" +
-		"&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
+		"&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)" +
+		"&_pragma=cache_size(-16000)&_pragma=temp_store(MEMORY)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -98,15 +132,22 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
+	var hooks int64
+	if err := db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM event_hooks").Scan(&hooks); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("count event hooks %s: %w", path, err)
+	}
+	s.hookCount.Store(hooks)
 	if path != ":memory:" && !strings.Contains(path, ":memory:") {
 		rdsn := location.String() +
-			"?_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=foreign_keys(1)"
+			"?_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=foreign_keys(1)" +
+			"&_pragma=cache_size(-16000)&_pragma=temp_store(MEMORY)"
 		rdb, err := sql.Open("sqlite", rdsn)
 		if err != nil {
 			db.Close()
 			return nil, err
 		}
-		rdb.SetMaxOpenConns(4)
+		rdb.SetMaxOpenConns(8)
 		s.rdb = rdb
 	}
 	return s, nil
@@ -114,6 +155,12 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error {
 	var err error
+	s.stmtMu.Lock()
+	for k, stmt := range s.readStmts {
+		err = errors.Join(err, stmt.Close())
+		delete(s.readStmts, k)
+	}
+	s.stmtMu.Unlock()
 	if s.rdb != nil && s.rdb != s.db {
 		err = errors.Join(err, s.rdb.Close())
 	}

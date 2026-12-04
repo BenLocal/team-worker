@@ -11,7 +11,7 @@ import (
 	"github.com/benlocal/team-worker/internal/model"
 )
 
-func validateTaskTracking(ctx context.Context, q queryer, team string, t model.Task) error {
+func validateTaskTracking(ctx context.Context, q queryer, team string, t model.Task, checkGoalChildren bool) error {
 	if t.Kind != "" && t.Kind != "task" && t.Kind != "goal" {
 		return invalidf("Task kind must be task or goal")
 	}
@@ -54,9 +54,9 @@ func validateTaskTracking(ctx context.Context, q queryer, team string, t model.T
 	} else if t.SupersededBy != "" {
 		return invalidf("Replacement requires superseded status")
 	}
-	if t.Kind != "goal" {
+	if checkGoalChildren && t.Kind != "goal" {
 		var children bool
-		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE team=? AND json_extract(tracking, '$.parentId')=?)`, team, t.ID).Scan(&children); err != nil {
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE team=? AND json_extract(tracking, '$.parentId')=? AND json_extract(tracking, '$.parentId') IS NOT NULL AND json_extract(tracking, '$.parentId') != '')`, team, t.ID).Scan(&children); err != nil {
 			return err
 		}
 		if children {
@@ -139,32 +139,74 @@ func (s *Store) enrichTaskTracking(ctx context.Context, team string, tasks []mod
 	if len(tasks) == 0 {
 		return nil
 	}
-	taskIDs := make([]string, len(tasks))
 	waitIDs := []string{}
-	for i, t := range tasks {
-		taskIDs[i] = t.ID
+	for _, t := range tasks {
 		if len(t.Progress) > 0 {
 			if id := t.Progress[len(t.Progress)-1].CheckpointID; id != "" {
 				waitIDs = append(waitIDs, id)
 			}
 		}
 	}
-	tasksJSON, err := json.Marshal(taskIDs)
-	if err != nil {
-		return err
-	}
-	waitsJSON, err := json.Marshal(waitIDs)
-	if err != nil {
-		return err
-	}
+	rdb := s.readDB()
 	// Open checkpoints determine the next one for a task. Its latest report can
 	// still refer to a closed checkpoint. Row order breaks equal due-time ties.
-	cps, err := queryCheckpoints(ctx, s.readDB(), `SELECT body FROM checkpoints WHERE rowid IN (
-		SELECT rowid FROM checkpoints WHERE team=? AND task_id IN (SELECT value FROM json_each(?))
-			AND status NOT IN ('completed', 'canceled')
-		UNION
-		SELECT rowid FROM checkpoints WHERE team=? AND id IN (SELECT value FROM json_each(?))
-	) ORDER BY rowid`, team, string(tasksJSON), team, string(waitsJSON))
+	var cps []model.Checkpoint
+	var err error
+	switch {
+	case len(tasks) == 1 && len(waitIDs) == 0:
+		stmt, sErr := s.readStmt(ctx, `SELECT body FROM checkpoints WHERE team=? AND task_id=? AND status NOT IN ('completed', 'canceled') ORDER BY rowid`)
+		if sErr != nil {
+			return sErr
+		}
+		cps, err = queryCheckpointsStmt(ctx, stmt, team, tasks[0].ID)
+	case len(tasks) > 32 && len(waitIDs) == 0:
+		stmt, sErr := s.readStmt(ctx, `SELECT body FROM checkpoints WHERE team=? AND status NOT IN ('completed', 'canceled') ORDER BY rowid`)
+		if sErr != nil {
+			return sErr
+		}
+		cps, err = queryCheckpointsStmt(ctx, stmt, team)
+	case len(tasks) > 32:
+		waitsJSON, mErr := json.Marshal(waitIDs)
+		if mErr != nil {
+			return mErr
+		}
+		cps, err = queryCheckpoints(ctx, rdb, `SELECT body FROM checkpoints WHERE rowid IN (
+			SELECT rowid FROM checkpoints WHERE team=? AND status NOT IN ('completed', 'canceled')
+			UNION
+			SELECT rowid FROM checkpoints WHERE team=? AND id IN (SELECT value FROM json_each(?))
+		) ORDER BY rowid`, team, team, string(waitsJSON))
+	case len(waitIDs) == 0:
+		taskIDs := make([]string, len(tasks))
+		for i, t := range tasks {
+			taskIDs[i] = t.ID
+		}
+		tasksJSON, mErr := json.Marshal(taskIDs)
+		if mErr != nil {
+			return mErr
+		}
+		cps, err = queryCheckpoints(ctx, rdb,
+			`SELECT body FROM checkpoints WHERE team=? AND task_id IN (SELECT value FROM json_each(?)) AND status NOT IN ('completed', 'canceled') ORDER BY rowid`,
+			team, string(tasksJSON))
+	default:
+		taskIDs := make([]string, len(tasks))
+		for i, t := range tasks {
+			taskIDs[i] = t.ID
+		}
+		tasksJSON, mErr := json.Marshal(taskIDs)
+		if mErr != nil {
+			return mErr
+		}
+		waitsJSON, mErr := json.Marshal(waitIDs)
+		if mErr != nil {
+			return mErr
+		}
+		cps, err = queryCheckpoints(ctx, rdb, `SELECT body FROM checkpoints WHERE rowid IN (
+			SELECT rowid FROM checkpoints WHERE team=? AND task_id IN (SELECT value FROM json_each(?))
+				AND status NOT IN ('completed', 'canceled')
+			UNION
+			SELECT rowid FROM checkpoints WHERE team=? AND id IN (SELECT value FROM json_each(?))
+		) ORDER BY rowid`, team, string(tasksJSON), team, string(waitsJSON))
+	}
 	if err != nil {
 		return err
 	}

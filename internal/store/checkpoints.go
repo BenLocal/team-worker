@@ -143,14 +143,15 @@ func getCheckpoint(ctx context.Context, q queryer, team, id string) (model.Check
 }
 
 func (s *Store) GetCheckpoint(ctx context.Context, team, id string) (model.Checkpoint, error) {
-	return getCheckpoint(ctx, s.db, team, id)
+	return getCheckpoint(ctx, s.readDB(), team, id)
 }
 
 func (s *Store) ListCheckpoints(ctx context.Context, team string) ([]model.Checkpoint, error) {
-	if err := requireTeam(ctx, s.db, team); err != nil {
+	rdb := s.readDB()
+	if err := requireTeam(ctx, rdb, team); err != nil {
 		return nil, err
 	}
-	return queryCheckpoints(ctx, s.db, "SELECT body FROM checkpoints WHERE team=? ORDER BY rowid", team)
+	return queryCheckpoints(ctx, rdb, "SELECT body FROM checkpoints WHERE team=? ORDER BY rowid", team)
 }
 
 func queryCheckpoints(ctx context.Context, q queryer, query string, args ...any) ([]model.Checkpoint, error) {
@@ -158,6 +159,18 @@ func queryCheckpoints(ctx context.Context, q queryer, query string, args ...any)
 	if err != nil {
 		return nil, err
 	}
+	return scanCheckpoints(rows)
+}
+
+func queryCheckpointsStmt(ctx context.Context, stmt *sql.Stmt, args ...any) ([]model.Checkpoint, error) {
+	rows, err := stmt.QueryContext(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanCheckpoints(rows)
+}
+
+func scanCheckpoints(rows *sql.Rows) ([]model.Checkpoint, error) {
 	defer rows.Close()
 	out := []model.Checkpoint{}
 	for rows.Next() {
@@ -328,7 +341,7 @@ func checkpointMessage(ctx context.Context, tx *sql.Tx, cp model.Checkpoint, to,
 // Every tick queries persisted deadlines, including those missed during downtime.
 func (s *Store) AdvanceCheckpoints(ctx context.Context) error {
 	var due bool
-	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM checkpoints WHERE next_at<=?)", s.Now().UnixMilli()).Scan(&due); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM checkpoints WHERE next_at<=?)", s.Now().UnixMilli()).Scan(&due); err != nil {
 		return err
 	}
 	if !due {

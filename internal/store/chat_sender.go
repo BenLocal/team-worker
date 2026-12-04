@@ -32,7 +32,7 @@ func (s *Store) ChatBindingsForSender(ctx context.Context, settings model.ChatSe
 	if !settings.AllowsFeishuSender(account, sender) {
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT name,created_at FROM teams")
+	rows, err := s.readDB().QueryContext(ctx, "SELECT name,created_at FROM teams")
 	if err != nil {
 		return nil, err
 	}

@@ -71,7 +71,7 @@ func (s *Store) CreateTask(ctx context.Context, team string, in CreateTaskInput)
 		if err := checkDeps(ctx, tx, team, t.ID, t.BlockedBy); err != nil {
 			return err
 		}
-		if err := validateTaskTracking(ctx, tx, team, t); err != nil {
+		if err := validateTaskTracking(ctx, tx, team, t, false); err != nil {
 			return err
 		}
 		if err := insertTask(ctx, tx, team, t); err != nil {
@@ -86,12 +86,16 @@ func (s *Store) CreateTask(ctx context.Context, team string, in CreateTaskInput)
 }
 
 func (s *Store) GetTask(ctx context.Context, team, id string) (model.Task, error) {
-	db := s.readDB()
-	if err := requireTeam(ctx, db, team); err != nil {
+	if err := validate(team, "team name"); err != nil {
 		return model.Task{}, err
 	}
-	t, err := getTask(ctx, db, team, id)
+	t, err := s.getTaskFast(ctx, team, id)
 	if err != nil {
+		if KindOf(err) == KindNotFound {
+			if teamErr := requireTeam(ctx, s.readDB(), team); teamErr != nil {
+				return model.Task{}, teamErr
+			}
+		}
 		return t, err
 	}
 	tasks := []model.Task{t}
@@ -99,6 +103,37 @@ func (s *Store) GetTask(ctx context.Context, team, id string) (model.Task, error
 		return t, err
 	}
 	return tasks[0], nil
+}
+
+func (s *Store) getTaskFast(ctx context.Context, team, id string) (model.Task, error) {
+	taskStmt, err := s.readStmt(ctx, "SELECT "+taskColumns+" FROM tasks WHERE team = ? AND id = ?")
+	if err != nil {
+		return model.Task{}, err
+	}
+	t, err := scanTask(taskStmt.QueryRowContext(ctx, team, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, notFoundf("Task '%s' not found", id)
+	}
+	if err != nil {
+		return t, err
+	}
+	depStmt, err := s.readStmt(ctx, "SELECT blocked_by FROM task_deps WHERE team = ? AND task_id = ? ORDER BY seq")
+	if err != nil {
+		return t, err
+	}
+	rows, err := depStmt.QueryContext(ctx, team, id)
+	if err != nil {
+		return t, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var dep string
+		if err := rows.Scan(&dep); err != nil {
+			return t, err
+		}
+		t.BlockedBy = append(t.BlockedBy, dep)
+	}
+	return t, rows.Err()
 }
 
 type UpdateTaskInput struct {
@@ -154,9 +189,10 @@ func (s *Store) UpdateTask(ctx context.Context, team, id string, in UpdateTaskIn
 		preCheckedErr    error
 	)
 	if in.Status != nil && *in.Status == model.StatusInProgress && !in.Force {
-		if existing, preErr := getTask(ctx, s.db, team, id); preErr == nil && existing.LockedBy != "" && existing.LockedBy != in.Caller {
+		rdb := s.readDB()
+		if existing, preErr := getTask(ctx, rdb, team, id); preErr == nil && existing.LockedBy != "" && existing.LockedBy != in.Caller {
 			preCheckedHolder = existing.LockedBy
-			preCheckedDead, preCheckedErr = s.lockHolderDead(ctx, s.db, team, existing.LockedBy)
+			preCheckedDead, preCheckedErr = s.lockHolderDead(ctx, rdb, team, existing.LockedBy)
 		}
 	}
 	var t model.Task
@@ -170,6 +206,7 @@ func (s *Store) UpdateTask(ctx context.Context, team, id string, in UpdateTaskIn
 			return err
 		}
 		oldStatus := t.Status
+		oldKind := t.Kind
 		if in.SupersededBy != nil && t.Status == model.StatusCompleted {
 			return conflictf("Completed tasks cannot be superseded")
 		}
@@ -305,7 +342,7 @@ func (s *Store) UpdateTask(ctx context.Context, team, id string, in UpdateTaskIn
 			t.SupersededBy = *in.SupersededBy
 		}
 		if oldStatus != model.StatusSuperseded {
-			if err := validateTaskTracking(ctx, tx, team, t); err != nil {
+			if err := validateTaskTracking(ctx, tx, team, t, oldKind == "goal" && t.Kind != "goal"); err != nil {
 				return err
 			}
 		}
@@ -386,10 +423,23 @@ type TaskFilter struct {
 
 // ListTasks returns tasks in creation order, or urgent-first with SortPriority.
 func (s *Store) ListTasks(ctx context.Context, team string, f TaskFilter) ([]model.Task, error) {
-	rdb := s.readDB()
-	if err := requireTeam(ctx, rdb, team); err != nil {
+	if err := validate(team, "team name"); err != nil {
 		return nil, err
 	}
+	rdb := s.readDB()
+	tasks, err := s.listTasks(ctx, rdb, team, f)
+	if err != nil {
+		return nil, err
+	}
+	if len(tasks) == 0 {
+		if err := requireTeam(ctx, rdb, team); err != nil {
+			return nil, err
+		}
+	}
+	return tasks, nil
+}
+
+func (s *Store) listTasks(ctx context.Context, rdb queryer, team string, f TaskFilter) ([]model.Task, error) {
 	query := "SELECT " + taskColumns + " FROM tasks WHERE team = ?"
 	args := []any{team}
 	if f.Status != "" {
@@ -405,7 +455,11 @@ func (s *Store) ListTasks(ctx context.Context, team string, f TaskFilter) ([]mod
 		args = append(args, f.Priority)
 	}
 	query += " ORDER BY rowid"
-	rows, err := rdb.QueryContext(ctx, query, args...)
+	stmt, err := s.readStmt(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := stmt.QueryContext(ctx, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +476,15 @@ func (s *Store) ListTasks(ctx context.Context, team string, f TaskFilter) ([]mod
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	deps, err := teamDeps(ctx, rdb, team)
+	if len(tasks) == 0 {
+		return tasks, nil
+	}
+	var deps map[string][]string
+	if (f.Status != "" || f.Owner != "" || f.Priority != "") && len(tasks) <= 64 {
+		deps, err = tasksDeps(ctx, rdb, team, tasks)
+	} else {
+		deps, err = teamDeps(ctx, rdb, team)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -447,11 +509,116 @@ func (s *Store) ListTasks(ctx context.Context, team string, f TaskFilter) ([]mod
 }
 
 func (s *Store) TaskStats(ctx context.Context, team string) (model.TaskStats, error) {
-	tasks, err := s.ListTasks(ctx, team, TaskFilter{})
+	if err := validate(team, "team name"); err != nil {
+		return model.TaskStats{}, err
+	}
+	const statsQuery = `SELECT
+		status,
+		coalesce(json_extract(tracking, '$.kind'), ''),
+		coalesce(json_type(metadata, '$.duration_seconds'), ''),
+		COUNT(*),
+		COALESCE(SUM(CASE WHEN json_type(metadata, '$.duration_seconds') IN ('integer', 'real')
+			THEN CAST(json_extract(metadata, '$.duration_seconds') AS REAL) ELSE 0.0 END), 0.0)
+	FROM tasks WHERE team = ?
+	GROUP BY status, json_extract(tracking, '$.kind'), json_type(metadata, '$.duration_seconds')`
+	stmt, err := s.readStmt(ctx, statsQuery)
 	if err != nil {
 		return model.TaskStats{}, err
 	}
-	return computeTaskStats(tasks), nil
+	rows, err := stmt.QueryContext(ctx, team)
+	if err != nil {
+		return model.TaskStats{}, err
+	}
+	var st model.TaskStats
+	var sum float64
+	for rows.Next() {
+		var status model.TaskStatus
+		var kind, durType string
+		var cnt int
+		var durSum float64
+		if err := rows.Scan(&status, &kind, &durType, &cnt, &durSum); err != nil {
+			rows.Close()
+			return model.TaskStats{}, err
+		}
+		st.Total += cnt
+		if kind == "goal" {
+			st.Goals += cnt
+			continue
+		}
+		switch status {
+		case model.StatusSuperseded:
+			st.Superseded += cnt
+		case model.StatusCompleted:
+			st.Completed += cnt
+			if durType == "integer" || durType == "real" {
+				st.TimedCompleted += cnt
+				sum += durSum
+			}
+		case model.StatusInProgress:
+			st.InProgress += cnt
+		case model.StatusPending:
+			st.Pending += cnt
+		case model.StatusBlocked:
+			st.Blocked += cnt
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return model.TaskStats{}, err
+	}
+	if st.Total == 0 {
+		if err := requireTeam(ctx, s.readDB(), team); err != nil {
+			return model.TaskStats{}, err
+		}
+		return st, nil
+	}
+	if st.TimedCompleted > 0 {
+		st.AvgDurationSeconds = math.Round(sum/float64(st.TimedCompleted)*100) / 100
+	}
+	if st.InProgress > 0 {
+		wStmt, err := s.readStmt(ctx, `SELECT id, tracking FROM tasks WHERE team = ? AND status = 'in_progress' AND tracking != '{}'`)
+		if err != nil {
+			return model.TaskStats{}, err
+		}
+		rows, err := wStmt.QueryContext(ctx, team)
+		if err != nil {
+			return model.TaskStats{}, err
+		}
+		var waitingCandidates []model.Task
+		for rows.Next() {
+			var id, tracking string
+			if err := rows.Scan(&id, &tracking); err != nil {
+				rows.Close()
+				return model.TaskStats{}, err
+			}
+			var tr model.TaskTracking
+			if err := json.Unmarshal([]byte(tracking), &tr); err != nil {
+				rows.Close()
+				return model.TaskStats{}, err
+			}
+			if tr.Kind == "goal" || len(tr.Progress) == 0 {
+				continue
+			}
+			if tr.Progress[len(tr.Progress)-1].State == "waiting" {
+				waitingCandidates = append(waitingCandidates, model.Task{ID: id, Status: model.StatusInProgress, TaskTracking: tr})
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return model.TaskStats{}, err
+		}
+		if len(waitingCandidates) > 0 {
+			if err := s.enrichTaskTracking(ctx, team, waitingCandidates); err != nil {
+				return model.TaskStats{}, err
+			}
+			for _, t := range waitingCandidates {
+				if t.ExecutionState == "waiting" || t.ExecutionState == "unregistered" {
+					st.Waiting++
+				}
+			}
+		}
+	}
+	return st, nil
 }
 
 func computeTaskStats(tasks []model.Task) model.TaskStats {
@@ -500,23 +667,29 @@ func scanTask(row scanner) (model.Task, error) {
 		&t.LockedBy, &t.LockedAt, &blocks, &t.StartedAt, &t.CreatedAt, &t.UpdatedAt, &metadata, &result, &tracking); err != nil {
 		return t, err
 	}
-	if err := json.Unmarshal([]byte(blocks), &t.Blocks); err != nil {
+	if blocks == "[]" || blocks == "" {
+		t.Blocks = []string{}
+	} else if err := json.Unmarshal([]byte(blocks), &t.Blocks); err != nil {
 		return t, err
-	}
-	if err := json.Unmarshal([]byte(metadata), &t.Metadata); err != nil {
-		return t, err
-	}
-	if err := json.Unmarshal([]byte(result), &t.Result); err != nil {
-		return t, err
-	}
-	if err := json.Unmarshal([]byte(tracking), &t.TaskTracking); err != nil {
-		return t, err
-	}
-	if t.Blocks == nil {
+	} else if t.Blocks == nil {
 		t.Blocks = []string{}
 	}
-	if t.Metadata == nil {
+	if metadata == "{}" || metadata == "" {
 		t.Metadata = map[string]any{}
+	} else if err := json.Unmarshal([]byte(metadata), &t.Metadata); err != nil {
+		return t, err
+	} else if t.Metadata == nil {
+		t.Metadata = map[string]any{}
+	}
+	if result != "null" && result != "" {
+		if err := json.Unmarshal([]byte(result), &t.Result); err != nil {
+			return t, err
+		}
+	}
+	if tracking != "{}" && tracking != "" {
+		if err := json.Unmarshal([]byte(tracking), &t.TaskTracking); err != nil {
+			return t, err
+		}
 	}
 	t.BlockedBy = []string{}
 	return t, nil
@@ -550,6 +723,33 @@ func getTask(ctx context.Context, q queryer, team, id string) (model.Task, error
 func teamDeps(ctx context.Context, q queryer, team string) (map[string][]string, error) {
 	rows, err := q.QueryContext(ctx,
 		"SELECT task_id, blocked_by FROM task_deps WHERE team = ? ORDER BY seq", team)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	deps := map[string][]string{}
+	for rows.Next() {
+		var id, dep string
+		if err := rows.Scan(&id, &dep); err != nil {
+			return nil, err
+		}
+		deps[id] = append(deps[id], dep)
+	}
+	return deps, rows.Err()
+}
+
+func tasksDeps(ctx context.Context, q queryer, team string, tasks []model.Task) (map[string][]string, error) {
+	ids := make([]string, len(tasks))
+	for i, t := range tasks {
+		ids[i] = t.ID
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.QueryContext(ctx,
+		"SELECT task_id, blocked_by FROM task_deps WHERE team = ? AND task_id IN (SELECT value FROM json_each(?)) ORDER BY seq",
+		team, string(encoded))
 	if err != nil {
 		return nil, err
 	}
@@ -790,8 +990,12 @@ func dedupe(items []string) []string {
 // UnassignedPending returns, for every team, the pending tasks nobody owns,
 // in creation order, in one query. Dependencies are not filled in.
 func (s *Store) UnassignedPending(ctx context.Context) (map[string][]model.Task, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT team, "+taskColumns+
-		" FROM tasks WHERE status = ? AND owner = '' AND coalesce(json_extract(tracking, '$.kind'), 'task') != 'goal' ORDER BY rowid", model.StatusPending)
+	stmt, err := s.readStmt(ctx, "SELECT team, "+taskColumns+
+		" FROM tasks WHERE status = 'pending' AND owner = '' AND coalesce(json_extract(tracking, '$.kind'), 'task') != 'goal' ORDER BY rowid")
+	if err != nil {
+		return nil, err
+	}
+	rows, err := stmt.QueryContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -821,26 +1025,58 @@ func (t teamScanner) Scan(dest ...any) error {
 // MemoryTaskEvidence gathers bounded completed-task reports in one query.
 // Ambiguous owner names are excluded rather than assigned to another user.
 func (s *Store) MemoryTaskEvidence(ctx context.Context) (map[model.MemoryIdentity]string, error) {
-	rows, err := s.readDB().QueryContext(ctx, `SELECT t.team, m.user_name, t.owner, t.id, t.subject, t.result
+	const evidenceQuery = `SELECT t.team, m.user_name, t.owner, t.id, t.subject, t.result
  FROM tasks t JOIN members m ON m.team = t.team AND m.name = t.owner
- WHERE t.status = ? AND t.result <> 'null'
+ WHERE t.status = 'completed' AND t.result <> 'null'
  AND NOT EXISTS (SELECT 1 FROM members other WHERE other.team = m.team AND other.name = m.name AND other.user_name <> m.user_name)
- ORDER BY t.updated_at DESC LIMIT 1000`, model.StatusCompleted)
+ ORDER BY t.updated_at DESC LIMIT 1000`
+	stmt, err := s.readStmt(ctx, evidenceQuery)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := stmt.QueryContext(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[model.MemoryIdentity]string{}
+	const (
+		prefix = "Task "
+		mid1   = " ("
+		mid2   = "), self-reported result, not independent verification:\n"
+		suffix = "\n"
+		fixed  = len(prefix) + len(mid1) + len(mid2) + len(suffix)
+	)
+	builders := map[model.MemoryIdentity]*strings.Builder{}
 	for rows.Next() {
 		var id model.MemoryIdentity
 		var task, subject, result string
 		if err = rows.Scan(&id.Team, &id.User, &id.Name, &task, &subject, &result); err != nil {
 			return nil, err
 		}
-		entry := fmt.Sprintf("Task %s (%s), self-reported result, not independent verification:\n%s\n", task, subject, result)
-		if len(out[id])+len(entry) <= 64<<10 {
-			out[id] += entry
+		need := fixed + len(task) + len(subject) + len(result)
+		b := builders[id]
+		if b == nil {
+			b = &strings.Builder{}
+			builders[id] = b
+		}
+		if b.Len()+need <= 64<<10 {
+			b.WriteString(prefix)
+			b.WriteString(task)
+			b.WriteString(mid1)
+			b.WriteString(subject)
+			b.WriteString(mid2)
+			b.WriteString(result)
+			b.WriteString(suffix)
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make(map[model.MemoryIdentity]string, len(builders))
+	for id, b := range builders {
+		if b.Len() > 0 {
+			out[id] = b.String()
+		}
+	}
+	return out, nil
 }

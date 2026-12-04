@@ -81,7 +81,7 @@ func insertChatAssets(ctx context.Context, tx *sql.Tx, jobID string, assets []mo
 }
 
 func (s *Store) ChatReplyAssets(ctx context.Context, jobID string) ([]model.ChatAsset, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT kind,name,url,data FROM chat_result_assets WHERE job_id=? ORDER BY position", jobID)
+	rows, err := s.readDB().QueryContext(ctx, "SELECT kind,name,url,data FROM chat_result_assets WHERE job_id=? ORDER BY position", jobID)
 	if err != nil {
 		return nil, err
 	}

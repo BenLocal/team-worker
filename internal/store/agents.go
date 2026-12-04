@@ -203,7 +203,7 @@ func (s *Store) SetAgentActivity(ctx context.Context, team, name, runID string, 
 	}
 	// Most reports repeat the current state; skipping those keeps change
 	// notifications, which wake every waiting Stop hook, for real changes.
-	a, err := getAgent(ctx, s.db, team, name)
+	a, err := getAgent(ctx, s.readDB(), team, name)
 	if err != nil || a.Activity == activity {
 		return a, err
 	}
@@ -356,26 +356,27 @@ func leaderInbox(ctx context.Context, q queryer, team string) (string, error) {
 func (s *Store) Board(ctx context.Context, team string, messageLimit int) (model.Board, error) {
 	var b model.Board
 	var err error
-	if b.Team, err = s.GetTeam(ctx, team); err != nil {
+	rdb := s.readDB()
+	if b.Team, err = getTeam(ctx, rdb, team); err != nil {
 		return b, err
 	}
-	if b.Tasks, err = s.ListTasks(ctx, team, TaskFilter{}); err != nil {
+	if b.Tasks, err = s.listTasks(ctx, rdb, team, TaskFilter{}); err != nil {
 		return b, err
 	}
 	b.Stats = computeTaskStats(b.Tasks)
-	if b.Messages, err = s.MessageLog(ctx, team, messageLimit, ""); err != nil {
+	if b.Messages, err = messageLog(ctx, rdb, team, messageLimit, ""); err != nil {
 		return b, err
 	}
-	agents, err := s.ListAgents(ctx, team)
+	agents, err := s.queryAgents(ctx, "SELECT "+agentColumns+" FROM agents WHERE team = ? ORDER BY started_at", team)
 	if err != nil {
 		return b, err
 	}
-	byName := map[string]model.Agent{}
+	byName := make(map[string]model.Agent, len(agents))
 	for _, a := range agents {
 		byName[a.Name] = a
 	}
 	counts := map[string]int{}
-	rows, err := s.readDB().QueryContext(ctx,
+	rows, err := rdb.QueryContext(ctx,
 		"SELECT inbox, COUNT(*) FROM messages WHERE team = ? GROUP BY inbox", team)
 	if err != nil {
 		return b, err

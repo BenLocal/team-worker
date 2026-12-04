@@ -106,7 +106,7 @@ func (s *Store) CreateSnapshot(ctx context.Context, team, tag string) (model.Sna
 // ListSnapshots returns a team's snapshots, newest first. Snapshots of a
 // team that has since been deleted are still listed.
 func (s *Store) ListSnapshots(ctx context.Context, team string) ([]model.SnapshotMeta, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.readDB().QueryContext(ctx,
 		`SELECT meta FROM snapshots WHERE team = ? ORDER BY created_at DESC, id DESC`, team)
 	if err != nil {
 		return nil, err
@@ -149,7 +149,7 @@ func (s *Store) DeleteSnapshot(ctx context.Context, team, id string) error {
 // messages that the restore replaces. With dryRun it only reports counts.
 func (s *Store) RestoreSnapshot(ctx context.Context, team, id string, dryRun bool) (model.RestoreSummary, error) {
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT bundle FROM snapshots WHERE team = ? AND id = ?`, team, id).Scan(&raw)
+	err := s.readDB().QueryRowContext(ctx, `SELECT bundle FROM snapshots WHERE team = ? AND id = ?`, team, id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.RestoreSummary{}, notFoundf("Snapshot '%s' not found", id)
 	}
@@ -300,6 +300,12 @@ func insertRows(ctx context.Context, tx *sql.Tx, table, team string, rows []map[
 	if err != nil {
 		return err
 	}
+	stmts := map[string]*sql.Stmt{}
+	defer func() {
+		for _, stmt := range stmts {
+			stmt.Close()
+		}
+	}()
 	for _, row := range rows {
 		var names, marks []string
 		var args []any
@@ -315,8 +321,17 @@ func insertRows(ctx context.Context, tx *sql.Tx, table, team string, rows []map[
 			marks = append(marks, "?")
 			args = append(args, sqlValue(v))
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO `+table+` (`+strings.Join(names, ", ")+`) VALUES (`+
-			strings.Join(marks, ", ")+`)`, args...); err != nil {
+		query := `INSERT INTO ` + table + ` (` + strings.Join(names, ", ") + `) VALUES (` + strings.Join(marks, ", ") + `)`
+		stmt, ok := stmts[query]
+		if !ok {
+			var err error
+			stmt, err = tx.PrepareContext(ctx, query)
+			if err != nil {
+				return err
+			}
+			stmts[query] = stmt
+		}
+		if _, err := stmt.ExecContext(ctx, args...); err != nil {
 			return err
 		}
 	}

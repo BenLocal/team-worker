@@ -83,7 +83,7 @@ func (s *Store) CreateTeam(ctx context.Context, in CreateTeamInput) (model.Team,
 }
 
 func (s *Store) GetTeam(ctx context.Context, name string) (model.Team, error) {
-	return getTeam(ctx, s.db, name)
+	return getTeam(ctx, s.readDB(), name)
 }
 
 func getTeam(ctx context.Context, q queryer, name string) (model.Team, error) {
@@ -154,7 +154,7 @@ func listMembers(ctx context.Context, q queryer, team string) ([]model.Member, e
 }
 
 func (s *Store) ListTeams(ctx context.Context) ([]model.TeamSummary, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.readDB().QueryContext(ctx,
 		`SELECT t.name, t.description, t.lead_agent_id,
 		        (SELECT COUNT(*) FROM members m WHERE m.team = t.name)
 		 FROM teams t ORDER BY t.name`)
@@ -375,7 +375,7 @@ func (s *Store) TeamPrompt(ctx context.Context, team string) (string, error) {
 		return "", err
 	}
 	var prompt string
-	err := s.db.QueryRowContext(ctx, "SELECT prompt FROM teams WHERE name = ?", team).Scan(&prompt)
+	err := s.readDB().QueryRowContext(ctx, "SELECT prompt FROM teams WHERE name = ?", team).Scan(&prompt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", notFoundf("Team '%s' not found", team)
 	}
@@ -416,36 +416,42 @@ func resolveInbox(ctx context.Context, q queryer, team, name, user string) (stri
 	if err := validateOptional(user, "user name"); err != nil {
 		return "", err
 	}
-	members, err := listMembers(ctx, q, team)
+	rows, err := q.QueryContext(ctx,
+		"SELECT name, user_name FROM members WHERE team = ? AND name = ?", team, name)
 	if err != nil {
 		return "", err
 	}
-	if user != "" {
-		for _, m := range members {
-			if m.Name == name && m.User == user {
-				return m.InboxName(), nil
-			}
-		}
-	}
+	defer rows.Close()
 	var match *model.Member
-	for i := range members {
-		if members[i].Name == name {
-			if match != nil {
-				return name, nil
-			}
-			match = &members[i]
+	ambiguous := false
+	for rows.Next() {
+		var m model.Member
+		if err := rows.Scan(&m.Name, &m.User); err != nil {
+			return "", err
+		}
+		if user != "" && m.User == user {
+			return m.InboxName(), nil
+		}
+		if match != nil {
+			ambiguous = true
+		} else {
+			copyM := m
+			match = &copyM
 		}
 	}
-	if match != nil {
-		return match.InboxName(), nil
+	if err := rows.Err(); err != nil {
+		return "", err
 	}
-	return name, nil
+	if ambiguous || match == nil {
+		return name, nil
+	}
+	return match.InboxName(), nil
 }
 
 // Leaders returns every team's leader name, chosen as Leader does, in one
 // query. A team without members is left out.
 func (s *Store) Leaders(ctx context.Context) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.name, t.lead_agent_id, m.name, m.agent_id
+	rows, err := s.readDB().QueryContext(ctx, `SELECT t.name, t.lead_agent_id, m.name, m.agent_id
 		FROM teams t JOIN members m ON m.team = t.name ORDER BY m.seq`)
 	if err != nil {
 		return nil, err

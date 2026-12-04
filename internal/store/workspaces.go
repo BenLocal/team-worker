@@ -38,7 +38,8 @@ func (s *Store) SaveWorkspace(ctx context.Context, ws model.Workspace) (model.Wo
 // ListWorkspaces returns a team's worktrees, or one agent's when agent is
 // set, in the order they were created.
 func (s *Store) ListWorkspaces(ctx context.Context, team, agent string) ([]model.Workspace, error) {
-	if err := requireTeam(ctx, s.db, team); err != nil {
+	rdb := s.readDB()
+	if err := requireTeam(ctx, rdb, team); err != nil {
 		return nil, err
 	}
 	query := "SELECT " + workspaceColumns + " FROM workspaces WHERE team = ?"
@@ -47,7 +48,7 @@ func (s *Store) ListWorkspaces(ctx context.Context, team, agent string) ([]model
 		query += " AND agent_name = ?"
 		args = append(args, agent)
 	}
-	rows, err := s.db.QueryContext(ctx, query+" ORDER BY created_at, agent_name, repo_root", args...)
+	rows, err := rdb.QueryContext(ctx, query+" ORDER BY created_at, agent_name, repo_root", args...)
 	if err != nil {
 		return nil, err
 	}

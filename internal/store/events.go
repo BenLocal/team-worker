@@ -41,13 +41,16 @@ func (s *Store) AddEventHook(ctx context.Context, in EventHookInput) (model.Even
 			h.ID, h.Event, h.Command, h.Team, h.Priority, h.CreatedAt)
 		return err
 	})
+	if err == nil {
+		s.hookCount.Add(1)
+	}
 	return h, err
 }
 
 // ListEventHooks returns every hook in the order they run: by priority,
 // then by when they were added.
 func (s *Store) ListEventHooks(ctx context.Context) ([]model.EventHook, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.readDB().QueryContext(ctx,
 		"SELECT id, event, command, team, priority, created_at FROM event_hooks ORDER BY priority, rowid")
 	if err != nil {
 		return nil, err
@@ -83,13 +86,16 @@ func (s *Store) RemoveEventHooks(ctx context.Context, event, command string) (in
 		removed, err = res.RowsAffected()
 		return err
 	})
+	if err == nil && removed > 0 {
+		s.hookCount.Add(-removed)
+	}
 	return int(removed), err
 }
 
 // PendingEvents returns up to limit events whose hooks have not run yet,
 // oldest first.
 func (s *Store) PendingEvents(ctx context.Context, limit int) ([]model.Event, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.readDB().QueryContext(ctx,
 		"SELECT id, team, type, body FROM event_outbox ORDER BY id LIMIT ?", limit)
 	if err != nil {
 		return nil, err
@@ -157,15 +163,23 @@ func EventPayload(typ, team, timestamp string, fields map[string]any) map[string
 
 // emit records hook and chat notifications in the transaction that caused them.
 func (s *Store) emit(ctx context.Context, tx *sql.Tx, team, typ string, fields map[string]any) error {
+	isChatEvent := typ == "TaskCompleted" || typ == "WorkerCrash" || typ == "BudgetExceeded"
+	hasHooks := s.hookCount.Load() > 0
+	if !isChatEvent && !hasHooks {
+		return nil
+	}
 	now := s.timestamp()
 	body, err := json.Marshal(EventPayload(typ, team, now, fields))
 	if err != nil {
 		return err
 	}
-	if typ == "TaskCompleted" || typ == "WorkerCrash" || typ == "BudgetExceeded" {
+	if isChatEvent {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO events (team,kind,body,created_at) VALUES (?,'chat-event',?,?)", team, string(body), now); err != nil {
 			return err
 		}
+	}
+	if !hasHooks {
+		return nil
 	}
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO event_outbox (team, type, body, created_at)
