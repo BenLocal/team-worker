@@ -30,6 +30,8 @@ var (
 	ErrInvalid  = errors.New("invalid memory request")
 	ErrConflict = errors.New("memory version conflict")
 	ErrNotFound = errors.New("memory document not found")
+	// errNotInitialized hides the encoded profile path from API callers.
+	errNotInitialized = fmt.Errorf("%w: member memory is not initialized", ErrNotFound)
 )
 
 type Manager struct {
@@ -86,6 +88,9 @@ func (m *Manager) open(id model.MemoryIdentity, create bool) (*os.Root, error) {
 		}
 	}
 	root, err := os.OpenRoot(m.dataDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, errNotInitialized
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -99,6 +104,9 @@ func (m *Manager) open(id model.MemoryIdentity, create bool) (*os.Root, error) {
 				return nil, e
 			}
 			info, e = root.Lstat(prefix)
+		}
+		if errors.Is(e, fs.ErrNotExist) {
+			return nil, errNotInitialized
 		}
 		if e != nil {
 			return nil, e
@@ -526,7 +534,7 @@ func (m *Manager) Context(id model.MemoryIdentity, run string, dry bool) (string
 		return "", err
 	}
 	root, err := m.open(id, !dry)
-	if errors.Is(err, fs.ErrNotExist) && dry {
+	if errors.Is(err, errNotInitialized) && dry {
 		return "Personal documents will be initialized at " + dir + ".\n", nil
 	}
 	if err != nil {

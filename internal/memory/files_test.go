@@ -186,3 +186,20 @@ func TestContextBudgetAndAcknowledgment(t *testing.T) {
 		t.Fatalf("%+v %v", history, err)
 	}
 }
+
+func TestUninitializedMemoryReportsNotFoundWithoutPaths(t *testing.T) {
+	m := New(t.TempDir())
+	id := testIdentity()
+	for name, err := range map[string]error{
+		"ack":    m.Acknowledge(id, "run", nil),
+		"status": func() error { _, e := m.Status(id); return e }(),
+		"read":   func() error { _, e := m.Read(id, "MEMORY.md"); return e }(),
+	} {
+		if !errors.Is(err, ErrNotFound) || strings.Contains(err.Error(), "k6") {
+			t.Fatalf("%s: got %v, want a not-initialized error without the profile path", name, err)
+		}
+	}
+	if text, err := m.Context(id, "", true); err != nil || !strings.Contains(text, "will be initialized") {
+		t.Fatalf("dry-run context: %q, %v", text, err)
+	}
+}
