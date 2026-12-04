@@ -974,7 +974,6 @@ function selectTeam(name) {
   renderRail();
   if (state.boards[name]) { buildMain(); update(); } else showNotice("Loading " + name + "…");
   state.openPlans.clear();
-  Object.assign(state.req, { open: new Set(), form: {}, busy: new Set(), errors: {} });
   refreshSelected();
   refreshOversight();
 }

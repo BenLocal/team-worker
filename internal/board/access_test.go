@@ -27,6 +27,10 @@ func TestBoardAccessProtectsAllRoutesAndSupportsLogin(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Access key") {
 		t.Fatal("missing sign-in page")
 	}
+	// Without an inline icon the browser requests /favicon.ico outside the board and logs a 404.
+	if !strings.Contains(w.Body.String(), `<link rel="icon" href="data:image/svg+xml,`) {
+		t.Fatal("sign-in page has no inline icon")
+	}
 	// no-referrer makes browsers post "Origin: null", which fails the
 	// cross-origin check when the board is served over plain HTTP.
 	if got := w.Header().Get("Referrer-Policy"); got != "same-origin" {
