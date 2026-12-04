@@ -44,12 +44,6 @@ func (q *instructionSync) wait() {
 	q.wg.Wait()
 }
 
-// close cancels the syncs in progress and waits for them.
-func (q *instructionSync) close() {
-	q.stop()
-	q.wait()
-}
-
 // queueAgentInstructions syncs one agent's session instructions in the
 // background.
 func (s *Server) queueAgentInstructions(team, name, user string) {

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"math"
@@ -153,14 +152,4 @@ func (a *app) costSyncCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&agent, "agent", "a", "", "Only this agent")
 	return cmd
-}
-
-// requireBudget refuses new work when the team's enforced budget is spent.
-func (a *app) requireBudget(ctx context.Context, team string) error {
-	b, err := a.client().Budget(ctx, team)
-	if err != nil || !b.Exhausted {
-		return err
-	}
-	return fmt.Errorf("team budget is exhausted (%s of %s); raise it with team-worker cost budget %s <dollars>",
-		dollars(b.SpentCents), dollars(b.BudgetCents), team)
 }

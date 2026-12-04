@@ -14,15 +14,6 @@ import (
 	"github.com/benlocal/team-worker/internal/store"
 )
 
-func findMember(t model.Team, name, user string) *model.Member {
-	for i, m := range t.Members {
-		if m.Name == name && m.User == user {
-			return &t.Members[i]
-		}
-	}
-	return nil
-}
-
 func leaderOf(t model.Team) string {
 	for _, m := range t.Members {
 		if m.AgentID == t.LeadAgentID {
