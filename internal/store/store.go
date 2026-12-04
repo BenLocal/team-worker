@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -78,7 +80,8 @@ func (s *Store) readDB() *sql.DB {
 }
 
 func Open(path string) (*Store, error) {
-	dsn := "file:" + path +
+	location := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	dsn := location.String() +
 		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)" +
 		"&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
@@ -96,7 +99,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
 	if path != ":memory:" && !strings.Contains(path, ":memory:") {
-		rdsn := "file:" + path +
+		rdsn := location.String() +
 			"?_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=foreign_keys(1)"
 		rdb, err := sql.Open("sqlite", rdsn)
 		if err != nil {

@@ -13,7 +13,7 @@ import (
 )
 
 func TestStoreLifecycle(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "transcripts.db")
+	path := filepath.Join(t.TempDir(), "release#1", "transcripts.db")
 	st, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
