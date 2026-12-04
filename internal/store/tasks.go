@@ -259,7 +259,7 @@ func (s *Store) UpdateTask(ctx context.Context, team, id string, in UpdateTaskIn
 				if in.Owner == nil && in.Caller != "" && t.Owner == "" {
 					t.Owner = in.Caller
 				}
-			case model.StatusCompleted, model.StatusPending, model.StatusSuperseded:
+			case model.StatusCompleted, model.StatusPending, model.StatusBlocked, model.StatusSuperseded:
 				t.LockedBy, t.LockedAt = "", ""
 			}
 			if *in.Status == model.StatusCompleted && t.StartedAt != "" {

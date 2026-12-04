@@ -41,8 +41,12 @@ func (s *Store) PublishProtocol(ctx context.Context, version string) error {
 			return err
 		}
 		for _, a := range agents {
+			inbox, err := resolveInbox(ctx, tx, a.Team, a.Name, "")
+			if err != nil {
+				return err
+			}
 			content := fmt.Sprintf("Coordination protocol updated to %s. Keep this run and its task ownership. Read the full current context with `team-worker agent protocol show %s %s --run-id %s`, then acknowledge that revision with `team-worker agent protocol ack %s %s --run-id %s --version %s`. Acknowledgment records your declaration of reading; actual task reports must follow the protocol.", version, a.Team, a.Name, a.RunID, a.Team, a.Name, a.RunID, version)
-			if err := deliver(ctx, tx, a.Team, a.Name, model.Message{Type: "message", From: "team-worker", To: a.Name, Content: content, Timestamp: stamp, RequestID: randomHex(12)}); err != nil {
+			if err := deliver(ctx, tx, a.Team, inbox, model.Message{Type: "message", From: "team-worker", To: inbox, Content: content, Timestamp: stamp, RequestID: randomHex(12)}); err != nil {
 				return err
 			}
 		}
