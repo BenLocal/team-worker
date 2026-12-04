@@ -14,8 +14,16 @@ import (
 )
 
 func BenchmarkTaskDetail(b *testing.B) {
-	for _, historySize := range []int{100, 5000} {
-		b.Run(fmt.Sprintf("history=%d", historySize), func(b *testing.B) {
+	for _, fixture := range []struct {
+		name        string
+		historySize int
+		sameTask    bool
+	}{
+		{"history=100", 100, false},
+		{"history=5000", 5000, false},
+		{"same-task-history=5000", 5000, true},
+	} {
+		b.Run(fixture.name, func(b *testing.B) {
 			st, err := store.Open(filepath.Join(b.TempDir(), "team.db"))
 			if err != nil {
 				b.Fatal(err)
@@ -38,12 +46,15 @@ func BenchmarkTaskDetail(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
+			if fixture.sameTask {
+				history = target
+			}
 			in := store.CreateCheckpointInput{
 				TaskID: history.ID, Caller: owner, Action: "Read the sample", ExpectedEvidence: "Sample log",
 				DueAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), AckTimeoutSeconds: 60, EscalateAfterSeconds: 60,
 			}
 			in.ResultDueAt = in.DueAt.Add(5 * time.Minute)
-			for i := range historySize {
+			for i := range fixture.historySize {
 				in.Key = fmt.Sprintf("old-%d", i)
 				if _, err := st.CreateCheckpoint(ctx, team, in); err != nil {
 					b.Fatal(err)
@@ -52,6 +63,12 @@ func BenchmarkTaskDetail(b *testing.B) {
 			completed := model.StatusCompleted
 			if _, err := st.UpdateTask(ctx, team, history.ID, store.UpdateTaskInput{Status: &completed}); err != nil {
 				b.Fatal(err)
+			}
+			if fixture.sameTask {
+				pending := model.StatusPending
+				if _, err := st.UpdateTask(ctx, team, target.ID, store.UpdateTaskInput{Status: &pending}); err != nil {
+					b.Fatal(err)
+				}
 			}
 			in.TaskID, in.Key = target.ID, "current"
 			cp, err := st.CreateCheckpoint(ctx, team, in)

@@ -159,7 +159,7 @@ func (s *Store) enrichTaskTracking(ctx context.Context, team string, tasks []mod
 	}
 	// Open checkpoints determine the next one for a task. Its latest report can
 	// still refer to a closed checkpoint. Row order breaks equal due-time ties.
-	cps, err := queryCheckpoints(ctx, s.db, `SELECT body FROM checkpoints WHERE rowid IN (
+	cps, err := queryCheckpoints(ctx, s.readDB(), `SELECT body FROM checkpoints WHERE rowid IN (
 		SELECT rowid FROM checkpoints WHERE team=? AND task_id IN (SELECT value FROM json_each(?))
 			AND status NOT IN ('completed', 'canceled')
 		UNION

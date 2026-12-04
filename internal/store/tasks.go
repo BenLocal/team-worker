@@ -86,10 +86,11 @@ func (s *Store) CreateTask(ctx context.Context, team string, in CreateTaskInput)
 }
 
 func (s *Store) GetTask(ctx context.Context, team, id string) (model.Task, error) {
-	if err := requireTeam(ctx, s.db, team); err != nil {
+	db := s.readDB()
+	if err := requireTeam(ctx, db, team); err != nil {
 		return model.Task{}, err
 	}
-	t, err := getTask(ctx, s.db, team, id)
+	t, err := getTask(ctx, db, team, id)
 	if err != nil {
 		return t, err
 	}

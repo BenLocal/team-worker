@@ -145,6 +145,28 @@ func TestEmptyReceiveWaitDoesNotSpinHubVersion(t *testing.T) {
 	}
 }
 
+func TestGetTaskDistinguishesMissingTeamAndTask(t *testing.T) {
+	ts, _ := newLoggedServer(t, slog.LevelWarn)
+	if status := call(t, ts, "POST", "/v1/teams", `{"name":"demo","leaderName":"lead"}`); status != http.StatusOK {
+		t.Fatalf("create team status = %d, want 200", status)
+	}
+	for _, test := range []struct{ path, message string }{
+		{"/v1/teams/missing/tasks/unknown", "Team 'missing' not found"},
+		{"/v1/teams/demo/tasks/unknown", "Task 'unknown' not found"},
+	} {
+		resp, err := ts.Client().Get(ts.URL + test.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct{ Error string }
+		decodeErr := json.NewDecoder(resp.Body).Decode(&body)
+		closeErr := resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound || decodeErr != nil || closeErr != nil || body.Error != test.message {
+			t.Fatalf("GET %s: status %d, body %+v, errors %v %v", test.path, resp.StatusCode, body, decodeErr, closeErr)
+		}
+	}
+}
+
 func TestCanceledRequestLogLevels(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
 	if err != nil {
