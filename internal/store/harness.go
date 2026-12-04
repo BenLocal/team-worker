@@ -121,20 +121,7 @@ func (s *Store) ListHarness(ctx context.Context, team string) ([]model.HarnessRu
 	if err := requireTeam(ctx, rdb, team); err != nil {
 		return nil, err
 	}
-	rows, err := rdb.QueryContext(ctx, "SELECT "+harnessColumns+" FROM harness_runs WHERE team = ? ORDER BY created_at DESC, rowid DESC", team)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	runs := []model.HarnessRun{}
-	for rows.Next() {
-		r, err := scanHarness(rows)
-		if err != nil {
-			return nil, err
-		}
-		runs = append(runs, r)
-	}
-	return runs, rows.Err()
+	return querySlice(ctx, rdb, scanHarness, "SELECT "+harnessColumns+" FROM harness_runs WHERE team = ? ORDER BY created_at DESC, rowid DESC", team)
 }
 
 // HarnessStatus returns a run with its current gate state.

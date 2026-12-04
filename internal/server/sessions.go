@@ -6,12 +6,6 @@ import (
 	"github.com/benlocal/team-worker/internal/model"
 )
 
-func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
-	team, name, user := r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("user")
-	out, err := s.store.GetSession(r.Context(), team, name, user)
-	respond(w, out, err)
-}
-
 func (s *Server) saveSession(w http.ResponseWriter, r *http.Request) {
 	var in model.Session
 	if !decode(w, r, &in) {
@@ -30,14 +24,4 @@ func (s *Server) saveSession(w http.ResponseWriter, r *http.Request) {
 func (s *Server) clearSessions(w http.ResponseWriter, r *http.Request) {
 	n, err := s.store.ClearSessions(r.Context(), r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("user"))
 	respond(w, map[string]int{"cleared": n}, err)
-}
-
-func (s *Server) requestAgentStop(w http.ResponseWriter, r *http.Request) {
-	out, err := s.store.RequestAgentStop(r.Context(), r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("run_id"))
-	respond(w, out, err)
-}
-
-func (s *Server) stopTeamAgents(w http.ResponseWriter, r *http.Request) {
-	out, err := s.store.StopTeamAgents(r.Context(), r.PathValue("team"))
-	respond(w, out, err)
 }

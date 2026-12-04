@@ -14,14 +14,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/benlocal/team-worker/internal/config"
-	"github.com/benlocal/team-worker/internal/model"
-	"github.com/benlocal/team-worker/internal/store"
 	"github.com/benlocal/team-worker/internal/sysproc"
 )
 
@@ -233,206 +230,31 @@ func teamPath(team string, parts ...string) string {
 	return p
 }
 
+func doJSON[T any](c *Client, ctx context.Context, method, path string, query url.Values, body any) (T, error) {
+	var out T
+	return out, c.do(ctx, method, path, query, body, &out)
+}
+
+func nonEmptyQuery(kv ...string) url.Values {
+	q := url.Values{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if kv[i+1] != "" {
+			q.Set(kv[i], kv[i+1])
+		}
+	}
+	if len(q) == 0 {
+		return nil
+	}
+	return q
+}
+
 // Health checks the daemon without auto-starting it.
 func (c *Client) Health(ctx context.Context) error {
 	return c.doOnce(ctx, http.MethodGet, "/v1/health", nil, nil, nil)
-}
-
-// Overview summarizes every team for `board overview`.
-func (c *Client) Overview(ctx context.Context) ([]model.TeamOverview, error) {
-	var out []model.TeamOverview
-	return out, c.do(ctx, http.MethodGet, "/v1/overview", nil, nil, &out)
-}
-
-func (c *Client) ListTeams(ctx context.Context) ([]model.TeamSummary, error) {
-	var out []model.TeamSummary
-	return out, c.do(ctx, http.MethodGet, "/v1/teams", nil, nil, &out)
-}
-
-func (c *Client) CreateTeam(ctx context.Context, in store.CreateTeamInput) (model.Team, error) {
-	var out model.Team
-	return out, c.do(ctx, http.MethodPost, "/v1/teams", nil, in, &out)
-}
-
-func (c *Client) GetTeam(ctx context.Context, team string) (model.Team, error) {
-	var out model.Team
-	return out, c.do(ctx, http.MethodGet, teamPath(team), nil, nil, &out)
-}
-
-func (c *Client) DeleteTeam(ctx context.Context, team string) (bool, error) {
-	var out struct {
-		Deleted bool `json:"deleted"`
-	}
-	return out.Deleted, c.do(ctx, http.MethodDelete, teamPath(team), nil, nil, &out)
-}
-
-func (c *Client) AddMember(ctx context.Context, team string, in store.AddMemberInput) (model.Member, error) {
-	var out model.Member
-	return out, c.do(ctx, http.MethodPost, teamPath(team, "members"), nil, in, &out)
-}
-
-func (c *Client) RemoveMember(ctx context.Context, team, name string) (bool, error) {
-	var out struct {
-		Removed bool `json:"removed"`
-	}
-	return out.Removed, c.do(ctx, http.MethodDelete, teamPath(team, "members", name), nil, nil, &out)
-}
-
-func (c *Client) Leader(ctx context.Context, team string) (model.Member, error) {
-	var out model.Member
-	return out, c.do(ctx, http.MethodGet, teamPath(team, "leader"), nil, nil, &out)
-}
-
-func (c *Client) CreateTask(ctx context.Context, team string, in store.CreateTaskInput) (model.Task, error) {
-	var out model.Task
-	return out, c.do(ctx, http.MethodPost, teamPath(team, "tasks"), nil, in, &out)
-}
-
-func (c *Client) GetTask(ctx context.Context, team, id string) (model.Task, error) {
-	var out model.Task
-	return out, c.do(ctx, http.MethodGet, teamPath(team, "tasks", id), nil, nil, &out)
-}
-
-func (c *Client) UpdateTask(ctx context.Context, team, id string, in store.UpdateTaskInput) (model.Task, error) {
-	var out model.Task
-	return out, c.do(ctx, http.MethodPatch, teamPath(team, "tasks", id), nil, in, &out)
-}
-
-func (c *Client) ListTasks(ctx context.Context, team string, f store.TaskFilter) ([]model.Task, error) {
-	q := url.Values{}
-	if f.Status != "" {
-		q.Set("status", string(f.Status))
-	}
-	if f.Owner != "" {
-		q.Set("owner", f.Owner)
-	}
-	if f.Priority != "" {
-		q.Set("priority", string(f.Priority))
-	}
-	if f.SortPriority {
-		q.Set("sort", "priority")
-	}
-	var out []model.Task
-	return out, c.do(ctx, http.MethodGet, teamPath(team, "tasks"), q, nil, &out)
-}
-
-func (c *Client) TaskStats(ctx context.Context, team string) (model.TaskStats, error) {
-	var out model.TaskStats
-	return out, c.do(ctx, http.MethodGet, teamPath(team, "tasks", "stats"), nil, nil, &out)
-}
-
-func (c *Client) Send(ctx context.Context, team string, in store.SendInput) (model.Message, error) {
-	var out model.Message
-	return out, c.do(ctx, http.MethodPost, teamPath(team, "messages"), nil, in, &out)
-}
-
-func (c *Client) Broadcast(ctx context.Context, team string, in store.BroadcastInput) ([]model.Message, error) {
-	var out []model.Message
-	return out, c.do(ctx, http.MethodPost, teamPath(team, "broadcast"), nil, in, &out)
-}
-
-// Receive consumes messages; a positive wait long-polls until one arrives.
-func (c *Client) Receive(ctx context.Context, team, agent, user string, limit int, wait time.Duration) ([]model.Message, error) {
-	q := url.Values{"limit": {strconv.Itoa(limit)}}
-	if user != "" {
-		q.Set("user", user)
-	}
-	if wait > 0 {
-		q.Set("wait", wait.String())
-	}
-	var out []model.Message
-	return out, c.do(ctx, http.MethodPost, teamPath(team, "inboxes", agent, "receive"), q, nil, &out)
-}
-
-func (c *Client) Peek(ctx context.Context, team, agent, user string) ([]model.Message, error) {
-	q := url.Values{}
-	if user != "" {
-		q.Set("user", user)
-	}
-	var out []model.Message
-	return out, c.do(ctx, http.MethodGet, teamPath(team, "inboxes", agent), q, nil, &out)
-}
-
-func (c *Client) MessageLog(ctx context.Context, team string, limit int, from string) ([]model.Message, error) {
-	q := url.Values{"limit": {strconv.Itoa(limit)}}
-	if from != "" {
-		q.Set("from", from)
-	}
-	var out []model.Message
-	return out, c.do(ctx, http.MethodGet, teamPath(team, "messages", "log"), q, nil, &out)
-}
-
-func (c *Client) TeamPrompt(ctx context.Context, team string) (string, error) {
-	var out struct {
-		Prompt string `json:"prompt"`
-	}
-	return out.Prompt, c.do(ctx, http.MethodGet, teamPath(team, "prompt"), nil, nil, &out)
-}
-
-func (c *Client) AgentPrompt(ctx context.Context, team, name, user string) (string, error) {
-	var out struct {
-		Prompt string `json:"prompt"`
-	}
-	return out.Prompt, c.do(ctx, http.MethodGet, teamPath(team, "members", name, "prompt"), url.Values{"user": {user}}, nil, &out)
-}
-
-func (c *Client) SetAgentPrompt(ctx context.Context, team, name, user, prompt string) (bool, error) {
-	var out struct {
-		Changed bool `json:"changed"`
-	}
-	return out.Changed, c.do(ctx, http.MethodPut, teamPath(team, "members", name, "prompt"), url.Values{"user": {user}}, map[string]string{"prompt": prompt}, &out)
-}
-
-// SetTeamPrompt saves shared instructions and reports whether they changed.
-func (c *Client) SetTeamPrompt(ctx context.Context, team, prompt string) (bool, error) {
-	var out struct {
-		Changed bool `json:"changed"`
-	}
-	body := map[string]string{"prompt": prompt}
-	return out.Changed, c.do(ctx, http.MethodPut, teamPath(team, "prompt"), nil, body, &out)
-}
-
-func (c *Client) Board(ctx context.Context, team string, messages int) (model.Board, error) {
-	var out model.Board
-	q := url.Values{"messages": {strconv.Itoa(messages)}}
-	return out, c.do(ctx, http.MethodGet, teamPath(team, "board"), q, nil, &out)
-}
-
-func (c *Client) RegisterAgent(ctx context.Context, a model.Agent) (model.Agent, error) {
-	var out model.Agent
-	return out, c.do(ctx, http.MethodPost, teamPath(a.Team, "agents"), nil, a, &out)
-}
-
-func (c *Client) ListAgents(ctx context.Context, team string) ([]model.Agent, error) {
-	var out []model.Agent
-	return out, c.do(ctx, http.MethodGet, teamPath(team, "agents"), nil, nil, &out)
-}
-
-func (c *Client) GetAgent(ctx context.Context, team, name string) (model.Agent, error) {
-	var out model.Agent
-	return out, c.do(ctx, http.MethodGet, teamPath(team, "agents", name), nil, nil, &out)
-}
-
-func (c *Client) AgentExited(ctx context.Context, team, name string) (model.AgentExit, error) {
-	var out model.AgentExit
-	return out, c.do(ctx, http.MethodPost, teamPath(team, "agents", name, "exit"), nil, struct{}{}, &out)
 }
 
 // IsNotFound reports a missing team, task or agent.
 func IsNotFound(err error) bool {
 	var e *APIError
 	return errors.As(err, &e) && e.Status == http.StatusNotFound
-}
-
-// Changes returns the daemon's write version, waiting up to wait for it to
-// move past after. A zero wait returns the current version at once.
-func (c *Client) Changes(ctx context.Context, after uint64, wait time.Duration) (uint64, error) {
-	q := url.Values{"after": {strconv.FormatUint(after, 10)}}
-	if wait > 0 {
-		q.Set("wait", wait.String())
-	}
-	var out struct {
-		Version uint64 `json:"version"`
-	}
-	return out.Version, c.do(ctx, http.MethodGet, "/v1/changes", q, nil, &out)
 }

@@ -158,20 +158,7 @@ func (s *Store) ListPlans(ctx context.Context, team, agent string, status model.
 		query += " AND status = ?"
 		args = append(args, status)
 	}
-	rows, err := rdb.QueryContext(ctx, query+" ORDER BY created_at, id", args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	plans := []model.Plan{}
-	for rows.Next() {
-		p, err := scanPlan(rows)
-		if err != nil {
-			return nil, err
-		}
-		plans = append(plans, p)
-	}
-	return plans, rows.Err()
+	return querySlice(ctx, rdb, scanPlan, query+" ORDER BY created_at, id", args...)
 }
 
 // SetPlanRequired turns plan approval on or off for one member.
@@ -215,19 +202,6 @@ func requireApprovedPlan(ctx context.Context, q queryer, team, agent string) err
 	}
 	return conflictf("Agent '%s' needs an approved plan before starting or completing tasks. "+
 		"Submit one with `team-worker plan submit %s %s <plan>` and wait for plan_approved.", agent, team, agent)
-}
-
-// leadMember returns the member who leads t, falling back to the first member.
-func leadMember(t model.Team) *model.Member {
-	for i := range t.Members {
-		if t.Members[i].AgentID == t.LeadAgentID {
-			return &t.Members[i]
-		}
-	}
-	if len(t.Members) > 0 {
-		return &t.Members[0]
-	}
-	return nil
 }
 
 func firstRunes(s string, n int) string {

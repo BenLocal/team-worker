@@ -48,21 +48,12 @@ func (s *Store) ListWorkspaces(ctx context.Context, team, agent string) ([]model
 		query += " AND agent_name = ?"
 		args = append(args, agent)
 	}
-	rows, err := rdb.QueryContext(ctx, query+" ORDER BY created_at, agent_name, repo_root", args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.Workspace{}
-	for rows.Next() {
+	return querySlice(ctx, rdb, func(row scanner) (model.Workspace, error) {
 		var ws model.Workspace
-		if err := rows.Scan(&ws.AgentName, &ws.AgentID, &ws.TeamName, &ws.BranchName, &ws.WorktreePath,
-			&ws.RepoRoot, &ws.BaseBranch, &ws.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, ws)
-	}
-	return out, rows.Err()
+		err := row.Scan(&ws.AgentName, &ws.AgentID, &ws.TeamName, &ws.BranchName, &ws.WorktreePath,
+			&ws.RepoRoot, &ws.BaseBranch, &ws.CreatedAt)
+		return ws, err
+	}, query+" ORDER BY created_at, agent_name, repo_root", args...)
 }
 
 // DeleteWorkspace forgets an agent's worktree of one repository.

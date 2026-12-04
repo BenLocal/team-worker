@@ -23,10 +23,6 @@ func insertChatJob(ctx context.Context, tx *sql.Tx, account string, job ChatJob)
 	return err
 }
 
-func (s *Store) EnqueueChatJob(ctx context.Context, account string, job ChatJob) error {
-	return s.write(ctx, func(tx *sql.Tx) error { return insertChatJob(ctx, tx, account, job) })
-}
-
 func (s *Store) EnqueueChatPage(ctx context.Context, account, bindingID, cursor string, jobs []ChatJob) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		statement, err := tx.PrepareContext(ctx, `INSERT INTO chat_jobs(id,account,binding_id,kind,payload)

@@ -50,21 +50,11 @@ func (s *Store) AddEventHook(ctx context.Context, in EventHookInput) (model.Even
 // ListEventHooks returns every hook in the order they run: by priority,
 // then by when they were added.
 func (s *Store) ListEventHooks(ctx context.Context) ([]model.EventHook, error) {
-	rows, err := s.readDB().QueryContext(ctx,
-		"SELECT id, event, command, team, priority, created_at FROM event_hooks ORDER BY priority, rowid")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	hooks := []model.EventHook{}
-	for rows.Next() {
+	return querySlice(ctx, s.readDB(), func(row scanner) (model.EventHook, error) {
 		h := model.EventHook{Action: "shell", Enabled: true}
-		if err := rows.Scan(&h.ID, &h.Event, &h.Command, &h.Team, &h.Priority, &h.CreatedAt); err != nil {
-			return nil, err
-		}
-		hooks = append(hooks, h)
-	}
-	return hooks, rows.Err()
+		err := row.Scan(&h.ID, &h.Event, &h.Command, &h.Team, &h.Priority, &h.CreatedAt)
+		return h, err
+	}, "SELECT id, event, command, team, priority, created_at FROM event_hooks ORDER BY priority, rowid")
 }
 
 // RemoveEventHooks removes the hooks of an event type, only those with the
@@ -95,25 +85,14 @@ func (s *Store) RemoveEventHooks(ctx context.Context, event, command string) (in
 // PendingEvents returns up to limit events whose hooks have not run yet,
 // oldest first.
 func (s *Store) PendingEvents(ctx context.Context, limit int) ([]model.Event, error) {
-	rows, err := s.readDB().QueryContext(ctx,
-		"SELECT id, team, type, body FROM event_outbox ORDER BY id LIMIT ?", limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var events []model.Event
-	for rows.Next() {
+	return querySlice(ctx, s.readDB(), func(row scanner) (model.Event, error) {
 		var e model.Event
 		var body string
-		if err := rows.Scan(&e.ID, &e.Team, &e.Type, &body); err != nil {
-			return nil, err
+		if err := row.Scan(&e.ID, &e.Team, &e.Type, &body); err != nil {
+			return e, err
 		}
-		if err := json.Unmarshal([]byte(body), &e.Payload); err != nil {
-			return nil, err
-		}
-		events = append(events, e)
-	}
-	return events, rows.Err()
+		return e, json.Unmarshal([]byte(body), &e.Payload)
+	}, "SELECT id, team, type, body FROM event_outbox ORDER BY id LIMIT ?", limit)
 }
 
 // EventDone forgets an event whose hooks have run. It does not count as a

@@ -25,21 +25,8 @@ func (s *Store) PublishProtocol(ctx context.Context, version string) error {
 		if current == version {
 			return nil
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT "+agentColumns+" FROM agents WHERE status=?", model.AgentRunning)
+		agents, err := querySlice(ctx, tx, scanAgent, "SELECT "+agentColumns+" FROM agents WHERE status=?", model.AgentRunning)
 		if err != nil {
-			return err
-		}
-		agents := []model.Agent{}
-		for rows.Next() {
-			a, err := scanAgent(rows)
-			if err != nil {
-				rows.Close()
-				return err
-			}
-			agents = append(agents, a)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return err
 		}
 		stamp := s.timestamp()

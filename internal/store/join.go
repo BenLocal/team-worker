@@ -115,22 +115,9 @@ func (s *Store) ListJoinRequests(ctx context.Context, team string, status model.
 	default:
 		return nil, invalidf("Invalid join request status '%s'", status)
 	}
-	rows, err := rdb.QueryContext(ctx,
+	return querySlice(ctx, rdb, scanJoinRequest,
 		"SELECT "+joinColumns+" FROM join_requests WHERE team = ? AND (? = '' OR status = ?) ORDER BY created_at, id",
 		team, status, status)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.JoinRequest{}
-	for rows.Next() {
-		r, err := scanJoinRequest(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }
 
 // ApproveJoin adds the requester as a member and sends it its assigned name
@@ -226,19 +213,14 @@ func saveDecision(ctx context.Context, tx *sql.Tx, r model.JoinRequest) error {
 
 // joinLeader is the member holding the team's lead agent id, else the first member.
 func joinLeader(ctx context.Context, q queryer, team string) (model.Member, error) {
-	t, err := getTeam(ctx, q, team)
+	m, ok, err := teamLeader(ctx, q, team)
 	if err != nil {
 		return model.Member{}, err
 	}
-	for _, m := range t.Members {
-		if m.AgentID == t.LeadAgentID {
-			return m, nil
-		}
+	if !ok {
+		return model.Member{}, notFoundf("No leader found")
 	}
-	if len(t.Members) > 0 {
-		return t.Members[0], nil
-	}
-	return model.Member{}, notFoundf("No leader found")
+	return m, nil
 }
 
 func requireNotMember(ctx context.Context, q queryer, team, name, user string) error {

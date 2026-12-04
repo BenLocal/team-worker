@@ -198,36 +198,46 @@ func (s *Server) routes() {
 
 	m.HandleFunc("GET /v1/changes", s.changes)
 
-	m.HandleFunc("GET /v1/teams", s.listTeams)
-	m.HandleFunc("GET /v1/overview", s.overview)
+	m.HandleFunc("GET /v1/teams", handleQuery(func(r *http.Request) (any, error) { return s.store.ListTeams(r.Context()) }))
+	m.HandleFunc("GET /v1/overview", handleQuery(func(r *http.Request) (any, error) { return s.store.Overview(r.Context()) }))
 	m.HandleFunc("POST /v1/teams", s.createTeam)
-	m.HandleFunc("GET /v1/teams/{team}", s.getTeam)
+	m.HandleFunc("GET /v1/teams/{team}", handleQuery(func(r *http.Request) (any, error) { return s.store.GetTeam(r.Context(), r.PathValue("team")) }))
 	m.HandleFunc("DELETE /v1/teams/{team}", s.deleteTeam)
 	m.HandleFunc("PUT /v1/teams/{team}/repos", s.setTeamRepos)
 	m.HandleFunc("POST /v1/teams/{team}/members", s.addMember)
 	m.HandleFunc("DELETE /v1/teams/{team}/members/{name}", s.removeMember)
-	m.HandleFunc("GET /v1/teams/{team}/leader", s.leader)
+	m.HandleFunc("GET /v1/teams/{team}/leader", handleQuery(func(r *http.Request) (any, error) { return s.store.Leader(r.Context(), r.PathValue("team")) }))
 
 	m.HandleFunc("GET /v1/teams/{team}/tasks", s.listTasks)
 	m.HandleFunc("POST /v1/teams/{team}/tasks", s.createTask)
-	m.HandleFunc("GET /v1/teams/{team}/tasks/stats", s.taskStats)
-	m.HandleFunc("GET /v1/teams/{team}/tasks/{id}", s.getTask)
+	m.HandleFunc("GET /v1/teams/{team}/tasks/stats", handleQuery(func(r *http.Request) (any, error) { return s.store.TaskStats(r.Context(), r.PathValue("team")) }))
+	m.HandleFunc("GET /v1/teams/{team}/tasks/{id}", handleQuery(func(r *http.Request) (any, error) {
+		return s.store.GetTask(r.Context(), r.PathValue("team"), r.PathValue("id"))
+	}))
 	m.HandleFunc("PATCH /v1/teams/{team}/tasks/{id}", s.updateTask)
 
-	m.HandleFunc("GET /v1/teams/{team}/prompt", s.getPrompt)
+	m.HandleFunc("GET /v1/teams/{team}/prompt", handleQuery(func(r *http.Request) (any, error) {
+		p, err := s.store.TeamPrompt(r.Context(), r.PathValue("team"))
+		return map[string]string{"prompt": p}, err
+	}))
 	m.HandleFunc("PUT /v1/teams/{team}/prompt", s.setPrompt)
-	m.HandleFunc("GET /v1/teams/{team}/members/{name}/prompt", s.getAgentPrompt)
+	m.HandleFunc("GET /v1/teams/{team}/members/{name}/prompt", handleQuery(func(r *http.Request) (any, error) {
+		p, err := s.store.AgentPrompt(r.Context(), r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("user"))
+		return map[string]string{"prompt": p}, err
+	}))
 	m.HandleFunc("PUT /v1/teams/{team}/members/{name}/prompt", s.setAgentPrompt)
 	m.HandleFunc("GET /v1/teams/{team}/board", s.board)
 
 	m.HandleFunc("GET /v1/teams/{team}/agents", s.listAgents)
 	m.HandleFunc("POST /v1/teams/{team}/agents", s.registerAgent)
-	m.HandleFunc("POST /v1/teams/{team}/agents/stop", s.stopTeamAgents)
+	m.HandleFunc("POST /v1/teams/{team}/agents/stop", handleQuery(func(r *http.Request) (any, error) { return s.store.StopTeamAgents(r.Context(), r.PathValue("team")) }))
 	m.HandleFunc("GET /v1/teams/{team}/agents/{name}", s.getAgent)
 	m.HandleFunc("GET /v1/teams/{team}/agents/{name}/protocol", s.agentProtocol)
 	m.HandleFunc("POST /v1/teams/{team}/agents/{name}/protocol", s.agentProtocol)
 	m.HandleFunc("POST /v1/teams/{team}/agents/{name}/exit", s.agentExited)
-	m.HandleFunc("POST /v1/teams/{team}/agents/{name}/stop", s.requestAgentStop)
+	m.HandleFunc("POST /v1/teams/{team}/agents/{name}/stop", handleQuery(func(r *http.Request) (any, error) {
+		return s.store.RequestAgentStop(r.Context(), r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("run_id"))
+	}))
 	m.HandleFunc("POST /v1/teams/{team}/agents/{name}/terminate", s.terminateAgent)
 	m.HandleFunc("GET /v1/teams/{team}/agents/{name}/screen", s.agentScreen)
 	m.HandleFunc("GET /v1/teams/{team}/agents/{name}/transcript", s.agentTranscript)
@@ -241,7 +251,12 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /v1/profiles/{name}/test", s.testProfile)
 	m.HandleFunc("POST /v1/teams/{team}/harness/conduct", s.startConducting)
 	m.HandleFunc("DELETE /v1/teams/{team}/harness/conduct", s.stopConducting)
-	m.HandleFunc("POST /v1/teams/{team}/agents/{name}/activity", s.agentActivity)
+	m.HandleFunc("POST /v1/teams/{team}/agents/{name}/activity", handleJSON(func(r *http.Request, in struct {
+		RunID    string              `json:"runId"`
+		Activity model.AgentActivity `json:"activity"`
+	}) (any, error) {
+		return s.store.SetAgentActivity(r.Context(), r.PathValue("team"), r.PathValue("name"), in.RunID, in.Activity)
+	}))
 	m.HandleFunc("GET /v1/teams/{team}/context/diff/{agent}", s.contextDiff)
 	m.HandleFunc("GET /v1/teams/{team}/context/files", s.contextFiles)
 	m.HandleFunc("GET /v1/teams/{team}/context/conflicts", s.contextConflicts)
@@ -255,14 +270,19 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /v1/teams/{team}/workspaces/{agent}/status", s.workspaceStatus)
 	m.HandleFunc("POST /v1/teams/{team}/workspaces/{agent}/checkpoint", s.checkpointWorkspace)
 	m.HandleFunc("POST /v1/teams/{team}/workspaces/{agent}/merge", s.mergeWorkspace)
-	m.HandleFunc("GET /v1/teams/{team}/sessions/{name}", s.getSession)
+	m.HandleFunc("GET /v1/teams/{team}/sessions/{name}", handleQuery(func(r *http.Request) (any, error) {
+		return s.store.GetSession(r.Context(), r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("user"))
+	}))
 	m.HandleFunc("PUT /v1/teams/{team}/sessions/{name}", s.saveSession)
 	m.HandleFunc("DELETE /v1/teams/{team}/sessions/{name}", s.clearSessions)
 	m.HandleFunc("DELETE /v1/teams/{team}/sessions", s.clearSessions)
 	m.HandleFunc("POST /v1/teams/{team}/snapshots", s.createSnapshot)
-	m.HandleFunc("GET /v1/teams/{team}/snapshots", s.listSnapshots)
+	m.HandleFunc("GET /v1/teams/{team}/snapshots", handleQuery(func(r *http.Request) (any, error) { return s.store.ListSnapshots(r.Context(), r.PathValue("team")) }))
 	m.HandleFunc("POST /v1/teams/{team}/snapshots/{id}/restore", s.restoreSnapshot)
-	m.HandleFunc("DELETE /v1/teams/{team}/snapshots/{id}", s.deleteSnapshot)
+	m.HandleFunc("DELETE /v1/teams/{team}/snapshots/{id}", handleQuery(func(r *http.Request) (any, error) {
+		id := r.PathValue("id")
+		return map[string]string{"status": "deleted", "id": id}, s.store.DeleteSnapshot(r.Context(), r.PathValue("team"), id)
+	}))
 	m.HandleFunc("GET /v1/event-hooks", s.listEventHooks)
 	m.HandleFunc("POST /v1/event-hooks", s.addEventHook)
 	m.HandleFunc("DELETE /v1/event-hooks", s.removeEventHooks)
@@ -271,7 +291,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /v1/teams/{team}/messages", s.send)
 	m.HandleFunc("POST /v1/teams/{team}/broadcast", s.broadcast)
 	m.HandleFunc("GET /v1/teams/{team}/messages/log", s.messageLog)
-	m.HandleFunc("GET /v1/teams/{team}/inboxes/{agent}", s.peek)
+	m.HandleFunc("GET /v1/teams/{team}/inboxes/{agent}", handleQuery(func(r *http.Request) (any, error) {
+		return s.store.Peek(r.Context(), r.PathValue("team"), r.PathValue("agent"), r.URL.Query().Get("user"))
+	}))
 	m.HandleFunc("POST /v1/teams/{team}/inboxes/{agent}/receive", s.receive)
 	s.joinRoutes(m)
 	s.planRoutes()
@@ -321,16 +343,6 @@ func (s *Server) changes(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) listTeams(w http.ResponseWriter, r *http.Request) {
-	teams, err := s.store.ListTeams(r.Context())
-	respond(w, teams, err)
-}
-
-func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
-	teams, err := s.store.Overview(r.Context())
-	respond(w, teams, err)
-}
-
 func (s *Server) createTeam(w http.ResponseWriter, r *http.Request) {
 	var in store.CreateTeamInput
 	if !decode(w, r, &in) {
@@ -346,11 +358,6 @@ func (s *Server) createTeam(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		s.log.Info("team created", "team", team.Name, "leader", in.LeaderName)
 	}
-	respond(w, team, err)
-}
-
-func (s *Server) getTeam(w http.ResponseWriter, r *http.Request) {
-	team, err := s.store.GetTeam(r.Context(), r.PathValue("team"))
 	respond(w, team, err)
 }
 
@@ -400,11 +407,6 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]bool{"removed": removed}, err)
 }
 
-func (s *Server) leader(w http.ResponseWriter, r *http.Request) {
-	member, err := s.store.Leader(r.Context(), r.PathValue("team"))
-	respond(w, member, err)
-}
-
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := store.TaskFilter{
@@ -427,16 +429,6 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		s.log.Info("task created", "team", r.PathValue("team"), "task", task.ID, "subject", task.Subject,
 			"owner", task.Owner, "status", task.Status, "blockedBy", task.BlockedBy)
 	}
-	respond(w, task, err)
-}
-
-func (s *Server) taskStats(w http.ResponseWriter, r *http.Request) {
-	stats, err := s.store.TaskStats(r.Context(), r.PathValue("team"))
-	respond(w, stats, err)
-}
-
-func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
-	task, err := s.store.GetTask(r.Context(), r.PathValue("team"), r.PathValue("id"))
 	respond(w, task, err)
 }
 
@@ -486,16 +478,6 @@ func (s *Server) logTaskUpdate(team string, before, after model.Task, caller str
 	} else {
 		s.log.Debug("task updated", attrs...)
 	}
-}
-
-func (s *Server) getPrompt(w http.ResponseWriter, r *http.Request) {
-	prompt, err := s.store.TeamPrompt(r.Context(), r.PathValue("team"))
-	respond(w, map[string]string{"prompt": prompt}, err)
-}
-
-func (s *Server) getAgentPrompt(w http.ResponseWriter, r *http.Request) {
-	prompt, err := s.store.AgentPrompt(r.Context(), r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("user"))
-	respond(w, map[string]string{"prompt": prompt}, err)
 }
 
 func (s *Server) setAgentPrompt(w http.ResponseWriter, r *http.Request) {
@@ -619,19 +601,6 @@ func (s *Server) agentExited(w http.ResponseWriter, r *http.Request) {
 	respond(w, res, err)
 }
 
-// agentActivity records what an agent's hooks report it is doing.
-func (s *Server) agentActivity(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		RunID    string              `json:"runId"`
-		Activity model.AgentActivity `json:"activity"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	a, err := s.store.SetAgentActivity(r.Context(), r.PathValue("team"), r.PathValue("name"), in.RunID, in.Activity)
-	respond(w, a, err)
-}
-
 func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 	var in store.SendInput
 	if !decode(w, r, &in) {
@@ -671,11 +640,6 @@ func (s *Server) messageLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msgs, err := s.store.MessageLog(r.Context(), r.PathValue("team"), limit, q.Get("from"))
-	respond(w, msgs, err)
-}
-
-func (s *Server) peek(w http.ResponseWriter, r *http.Request) {
-	msgs, err := s.store.Peek(r.Context(), r.PathValue("team"), r.PathValue("agent"), r.URL.Query().Get("user"))
 	respond(w, msgs, err)
 }
 
@@ -736,6 +700,24 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		"dbBytes":       dbBytes,
 		"walBytes":      walBytes,
 	})
+}
+
+func handleQuery(fn func(*http.Request) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		out, err := fn(r)
+		respond(w, out, err)
+	}
+}
+
+func handleJSON[In any](fn func(*http.Request, In) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in In
+		if !decode(w, r, &in) {
+			return
+		}
+		out, err := fn(r, in)
+		respond(w, out, err)
+	}
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {

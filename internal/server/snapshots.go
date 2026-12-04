@@ -16,11 +16,6 @@ func (s *Server) createSnapshot(w http.ResponseWriter, r *http.Request) {
 	respond(w, meta, err)
 }
 
-func (s *Server) listSnapshots(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.ListSnapshots(r.Context(), r.PathValue("team"))
-	respond(w, list, err)
-}
-
 func (s *Server) restoreSnapshot(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		DryRun bool `json:"dryRun"`
@@ -34,10 +29,4 @@ func (s *Server) restoreSnapshot(w http.ResponseWriter, r *http.Request) {
 		s.log.Info("snapshot restored", "team", team, "id", id)
 	}
 	respond(w, sum, err)
-}
-
-func (s *Server) deleteSnapshot(w http.ResponseWriter, r *http.Request) {
-	team, id := r.PathValue("team"), r.PathValue("id")
-	err := s.store.DeleteSnapshot(r.Context(), team, id)
-	respond(w, map[string]string{"status": "deleted", "id": id}, err)
 }

@@ -135,68 +135,36 @@ func nonNil(list []string) []string {
 }
 
 func listMembers(ctx context.Context, q queryer, team string) ([]model.Member, error) {
-	rows, err := q.QueryContext(ctx,
-		`SELECT name, user_name, agent_id, agent_type, joined_at, plan_required
-		 FROM members WHERE team = ? ORDER BY seq`, team)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	members := []model.Member{}
-	for rows.Next() {
+	return querySlice(ctx, q, func(row scanner) (model.Member, error) {
 		var m model.Member
-		if err := rows.Scan(&m.Name, &m.User, &m.AgentID, &m.AgentType, &m.JoinedAt, &m.PlanRequired); err != nil {
-			return nil, err
-		}
-		members = append(members, m)
-	}
-	return members, rows.Err()
+		err := row.Scan(&m.Name, &m.User, &m.AgentID, &m.AgentType, &m.JoinedAt, &m.PlanRequired)
+		return m, err
+	}, `SELECT name, user_name, agent_id, agent_type, joined_at, plan_required FROM members WHERE team = ? ORDER BY seq`, team)
 }
 
 func (s *Store) ListTeams(ctx context.Context) ([]model.TeamSummary, error) {
-	rows, err := s.readDB().QueryContext(ctx,
-		`SELECT t.name, t.description, t.lead_agent_id,
-		        (SELECT COUNT(*) FROM members m WHERE m.team = t.name)
-		 FROM teams t ORDER BY t.name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	teams := []model.TeamSummary{}
-	for rows.Next() {
+	return querySlice(ctx, s.readDB(), func(row scanner) (model.TeamSummary, error) {
 		var t model.TeamSummary
-		if err := rows.Scan(&t.Name, &t.Description, &t.LeadAgentID, &t.MemberCount); err != nil {
-			return nil, err
-		}
-		teams = append(teams, t)
-	}
-	return teams, rows.Err()
+		err := row.Scan(&t.Name, &t.Description, &t.LeadAgentID, &t.MemberCount)
+		return t, err
+	}, `SELECT t.name, t.description, t.lead_agent_id,
+		(SELECT COUNT(*) FROM members m WHERE m.team = t.name)
+		FROM teams t ORDER BY t.name`)
 }
 
 // Overview summarizes every team: leader, member and task counts and the
 // messages waiting in its inboxes.
 func (s *Store) Overview(ctx context.Context) ([]model.TeamOverview, error) {
-	rows, err := s.readDB().QueryContext(ctx,
-		`SELECT t.name, t.description,
-		        COALESCE((SELECT m.name FROM members m WHERE m.team = t.name AND m.agent_id = t.lead_agent_id
-		                  ORDER BY m.seq LIMIT 1), ''),
-		        (SELECT COUNT(*) FROM members m WHERE m.team = t.name),
-		        (SELECT COUNT(*) FROM tasks k WHERE k.team = t.name),
-		        (SELECT COUNT(*) FROM messages g WHERE g.team = t.name)
-		 FROM teams t ORDER BY t.name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.TeamOverview{}
-	for rows.Next() {
+	return querySlice(ctx, s.readDB(), func(row scanner) (model.TeamOverview, error) {
 		var o model.TeamOverview
-		if err := rows.Scan(&o.Name, &o.Description, &o.Leader, &o.Members, &o.Tasks, &o.PendingMessages); err != nil {
-			return nil, err
-		}
-		out = append(out, o)
-	}
-	return out, rows.Err()
+		err := row.Scan(&o.Name, &o.Description, &o.Leader, &o.Members, &o.Tasks, &o.PendingMessages)
+		return o, err
+	}, `SELECT t.name, t.description,
+		COALESCE((SELECT m.name FROM members m WHERE m.team = t.name AND m.agent_id = t.lead_agent_id ORDER BY m.seq LIMIT 1), ''),
+		(SELECT COUNT(*) FROM members m WHERE m.team = t.name),
+		(SELECT COUNT(*) FROM tasks k WHERE k.team = t.name),
+		(SELECT COUNT(*) FROM messages g WHERE g.team = t.name)
+		FROM teams t ORDER BY t.name`)
 }
 
 type AddMemberInput struct {
@@ -352,22 +320,41 @@ func (s *Store) DeleteTeam(ctx context.Context, name string) (bool, error) {
 	return deleted, err
 }
 
-// Leader returns the member whose agent id matches the team's lead agent,
-// falling back to the first member.
-func (s *Store) Leader(ctx context.Context, team string) (model.Member, error) {
-	t, err := s.GetTeam(ctx, team)
-	if err != nil {
-		return model.Member{}, err
-	}
-	for _, m := range t.Members {
-		if m.AgentID == t.LeadAgentID {
-			return m, nil
+// leadMember returns the member who leads t, falling back to the first member.
+func leadMember(t model.Team) *model.Member {
+	for i := range t.Members {
+		if t.Members[i].AgentID == t.LeadAgentID {
+			return &t.Members[i]
 		}
 	}
 	if len(t.Members) > 0 {
-		return t.Members[0], nil
+		return &t.Members[0]
 	}
-	return model.Member{}, notFoundf("Team '%s' has no members", team)
+	return nil
+}
+
+func teamLeader(ctx context.Context, q queryer, team string) (model.Member, bool, error) {
+	t, err := getTeam(ctx, q, team)
+	if err != nil {
+		return model.Member{}, false, err
+	}
+	if m := leadMember(t); m != nil {
+		return *m, true, nil
+	}
+	return model.Member{}, false, nil
+}
+
+// Leader returns the member whose agent id matches the team's lead agent,
+// falling back to the first member.
+func (s *Store) Leader(ctx context.Context, team string) (model.Member, error) {
+	m, ok, err := teamLeader(ctx, s.readDB(), team)
+	if err != nil {
+		return model.Member{}, err
+	}
+	if !ok {
+		return model.Member{}, notFoundf("Team '%s' has no members", team)
+	}
+	return m, nil
 }
 
 func (s *Store) TeamPrompt(ctx context.Context, team string) (string, error) {

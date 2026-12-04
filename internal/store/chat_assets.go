@@ -81,18 +81,9 @@ func insertChatAssets(ctx context.Context, tx *sql.Tx, jobID string, assets []mo
 }
 
 func (s *Store) ChatReplyAssets(ctx context.Context, jobID string) ([]model.ChatAsset, error) {
-	rows, err := s.readDB().QueryContext(ctx, "SELECT kind,name,url,data FROM chat_result_assets WHERE job_id=? ORDER BY position", jobID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var assets []model.ChatAsset
-	for rows.Next() {
+	return querySlice(ctx, s.readDB(), func(row scanner) (model.ChatAsset, error) {
 		var asset model.ChatAsset
-		if err := rows.Scan(&asset.Kind, &asset.Name, &asset.URL, &asset.Data); err != nil {
-			return nil, err
-		}
-		assets = append(assets, asset)
-	}
-	return assets, rows.Err()
+		err := row.Scan(&asset.Kind, &asset.Name, &asset.URL, &asset.Data)
+		return asset, err
+	}, "SELECT kind,name,url,data FROM chat_result_assets WHERE job_id=? ORDER BY position", jobID)
 }

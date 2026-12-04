@@ -155,11 +155,7 @@ func (s *Store) ListCheckpoints(ctx context.Context, team string) ([]model.Check
 }
 
 func queryCheckpoints(ctx context.Context, q queryer, query string, args ...any) ([]model.Checkpoint, error) {
-	rows, err := q.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	return scanCheckpoints(rows)
+	return querySlice(ctx, q, scanCheckpoint, query, args...)
 }
 
 func queryCheckpointsStmt(ctx context.Context, stmt *sql.Stmt, args ...any) ([]model.Checkpoint, error) {
@@ -167,20 +163,7 @@ func queryCheckpointsStmt(ctx context.Context, stmt *sql.Stmt, args ...any) ([]m
 	if err != nil {
 		return nil, err
 	}
-	return scanCheckpoints(rows)
-}
-
-func scanCheckpoints(rows *sql.Rows) ([]model.Checkpoint, error) {
-	defer rows.Close()
-	out := []model.Checkpoint{}
-	for rows.Next() {
-		cp, err := scanCheckpoint(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, cp)
-	}
-	return out, rows.Err()
+	return scanSlice(rows, scanCheckpoint)
 }
 
 // checkpointNextAt is shared by the scheduler and late owner reports.

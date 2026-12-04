@@ -117,18 +117,8 @@ func (s *Store) Maintain(ctx context.Context, retention time.Duration) (Maintena
 }
 
 func listTeamNames(ctx context.Context, q queryer) ([]string, error) {
-	rows, err := q.QueryContext(ctx, "SELECT name FROM teams")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var teams []string
-	for rows.Next() {
+	return querySlice(ctx, q, func(row scanner) (string, error) {
 		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		teams = append(teams, name)
-	}
-	return teams, rows.Err()
+		return name, row.Scan(&name)
+	}, "SELECT name FROM teams")
 }

@@ -72,23 +72,14 @@ type queuedVikunjaHook struct {
 }
 
 func pendingVikunjaHooks(ctx context.Context, tx *sql.Tx) ([]queuedVikunjaHook, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT h.id,h.team,h.body,h.leader_prompt,
+	return querySlice(ctx, tx, func(row scanner) (queuedVikunjaHook, error) {
+		var hook queuedVikunjaHook
+		err := row.Scan(&hook.id, &hook.team, &hook.body, &hook.leaderPrompt, &hook.leader)
+		return hook, err
+	}, `SELECT h.id,h.team,h.body,h.leader_prompt,
 		CASE WHEN m.user_name='' THEN m.name ELSE m.user_name || '_' || m.name END
 		FROM vikunja_hooks h
 		JOIN teams t ON t.name=h.team
 		JOIN members m ON m.seq=(SELECT seq FROM members WHERE team=h.team AND agent_id=t.lead_agent_id ORDER BY seq LIMIT 1)
 		WHERE h.delivered=0 ORDER BY h.id LIMIT 32`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var hooks []queuedVikunjaHook
-	for rows.Next() {
-		var hook queuedVikunjaHook
-		if err := rows.Scan(&hook.id, &hook.team, &hook.body, &hook.leaderPrompt, &hook.leader); err != nil {
-			return nil, err
-		}
-		hooks = append(hooks, hook)
-	}
-	return hooks, rows.Err()
 }

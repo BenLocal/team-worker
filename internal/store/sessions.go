@@ -103,25 +103,9 @@ func (s *Store) StopTeamAgents(ctx context.Context, team string) ([]model.Agent,
 		if err := requireTeam(ctx, tx, team); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT "+agentColumns+" FROM agents WHERE team = ?", team)
-		if err != nil {
+		var err error
+		if agents, err = querySlice(ctx, tx, scanAgent, "SELECT "+agentColumns+" FROM agents WHERE team = ?", team); err != nil {
 			return err
-		}
-		for rows.Next() {
-			a, scanErr := scanAgent(rows)
-			if scanErr != nil {
-				rows.Close()
-				return scanErr
-			}
-			agents = append(agents, a)
-		}
-		rowErr := rows.Err()
-		closeErr := rows.Close()
-		if rowErr != nil {
-			return rowErr
-		}
-		if closeErr != nil {
-			return closeErr
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE agents SET stop_requested = 1 WHERE team = ?", team)
 		return err
@@ -154,22 +138,12 @@ func (s *Store) Sessions(ctx context.Context) (map[string]model.Session, error) 
 
 // AllSessions returns saved sessions in one query, including user-scoped members.
 func (s *Store) AllSessions(ctx context.Context) ([]model.Session, error) {
-	rows, err := s.readDB().QueryContext(ctx, "SELECT data FROM sessions ORDER BY team, user_name, agent")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.Session{}
-	for rows.Next() {
+	return querySlice(ctx, s.readDB(), func(row scanner) (model.Session, error) {
 		var data string
-		if err := rows.Scan(&data); err != nil {
-			return nil, err
-		}
 		var session model.Session
-		if err := json.Unmarshal([]byte(data), &session); err != nil {
-			return nil, err
+		if err := row.Scan(&data); err != nil {
+			return session, err
 		}
-		out = append(out, session)
-	}
-	return out, rows.Err()
+		return session, json.Unmarshal([]byte(data), &session)
+	}, "SELECT data FROM sessions ORDER BY team, user_name, agent")
 }

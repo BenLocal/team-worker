@@ -10,34 +10,18 @@ import (
 )
 
 func (s *Server) checkpointRoutes() {
-	s.mux.HandleFunc("GET /v1/teams/{team}/checkpoints", s.listCheckpoints)
-	s.mux.HandleFunc("POST /v1/teams/{team}/checkpoints", s.createCheckpoint)
-	s.mux.HandleFunc("GET /v1/teams/{team}/checkpoints/{id}", s.getCheckpoint)
-	s.mux.HandleFunc("POST /v1/teams/{team}/checkpoints/{id}", s.updateCheckpoint)
-}
-func (s *Server) listCheckpoints(w http.ResponseWriter, r *http.Request) {
-	out, err := s.store.ListCheckpoints(r.Context(), r.PathValue("team"))
-	respond(w, out, err)
-}
-func (s *Server) createCheckpoint(w http.ResponseWriter, r *http.Request) {
-	var in store.CreateCheckpointInput
-	if !decode(w, r, &in) {
-		return
-	}
-	out, err := s.store.CreateCheckpoint(r.Context(), r.PathValue("team"), in)
-	respond(w, out, err)
-}
-func (s *Server) getCheckpoint(w http.ResponseWriter, r *http.Request) {
-	out, err := s.store.GetCheckpoint(r.Context(), r.PathValue("team"), r.PathValue("id"))
-	respond(w, out, err)
-}
-func (s *Server) updateCheckpoint(w http.ResponseWriter, r *http.Request) {
-	var in store.CheckpointUpdateInput
-	if !decode(w, r, &in) {
-		return
-	}
-	out, err := s.store.UpdateCheckpoint(r.Context(), r.PathValue("team"), r.PathValue("id"), in)
-	respond(w, out, err)
+	s.mux.HandleFunc("GET /v1/teams/{team}/checkpoints", handleQuery(func(r *http.Request) (any, error) {
+		return s.store.ListCheckpoints(r.Context(), r.PathValue("team"))
+	}))
+	s.mux.HandleFunc("POST /v1/teams/{team}/checkpoints", handleJSON(func(r *http.Request, in store.CreateCheckpointInput) (any, error) {
+		return s.store.CreateCheckpoint(r.Context(), r.PathValue("team"), in)
+	}))
+	s.mux.HandleFunc("GET /v1/teams/{team}/checkpoints/{id}", handleQuery(func(r *http.Request) (any, error) {
+		return s.store.GetCheckpoint(r.Context(), r.PathValue("team"), r.PathValue("id"))
+	}))
+	s.mux.HandleFunc("POST /v1/teams/{team}/checkpoints/{id}", handleJSON(func(r *http.Request, in store.CheckpointUpdateInput) (any, error) {
+		return s.store.UpdateCheckpoint(r.Context(), r.PathValue("team"), r.PathValue("id"), in)
+	}))
 }
 
 // runCheckpoints scans persisted deadlines at startup and once per second.

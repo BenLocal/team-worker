@@ -142,20 +142,7 @@ func (s *Store) RestorableAgents(ctx context.Context) ([]model.Agent, error) {
 }
 
 func (s *Store) queryAgents(ctx context.Context, query string, args ...any) ([]model.Agent, error) {
-	rows, err := s.readDB().QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	agents := []model.Agent{}
-	for rows.Next() {
-		a, err := scanAgent(rows)
-		if err != nil {
-			return nil, err
-		}
-		agents = append(agents, a)
-	}
-	return agents, rows.Err()
+	return querySlice(ctx, s.readDB(), scanAgent, query, args...)
 }
 
 // InboxStats returns how many messages wait in an agent's inbox and the id
@@ -337,19 +324,11 @@ func releaseTasks(ctx context.Context, tx *sql.Tx, team, agent, now string) ([]m
 }
 
 func leaderInbox(ctx context.Context, q queryer, team string) (string, error) {
-	t, err := getTeam(ctx, q, team)
-	if err != nil {
+	m, ok, err := teamLeader(ctx, q, team)
+	if err != nil || !ok {
 		return "", err
 	}
-	for _, m := range t.Members {
-		if m.AgentID == t.LeadAgentID {
-			return m.InboxName(), nil
-		}
-	}
-	if len(t.Members) > 0 {
-		return t.Members[0].InboxName(), nil
-	}
-	return "", nil
+	return m.InboxName(), nil
 }
 
 // Board gathers everything the team board shows in one read.

@@ -204,6 +204,27 @@ type queryer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
+func scanSlice[T any](rows *sql.Rows, scan func(scanner) (T, error)) ([]T, error) {
+	defer rows.Close()
+	out := []T{}
+	for rows.Next() {
+		item, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func querySlice[T any](ctx context.Context, q queryer, scan func(scanner) (T, error), query string, args ...any) ([]T, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanSlice(rows, scan)
+}
+
 // timestamp matches Python's datetime.isoformat() for UTC, e.g. 2026-10-29T05:00:00.123456+00:00.
 func (s *Store) timestamp() string {
 	return s.Now().UTC().Format("2006-01-02T15:04:05.000000-07:00")

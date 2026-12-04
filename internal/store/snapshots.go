@@ -106,25 +106,17 @@ func (s *Store) CreateSnapshot(ctx context.Context, team, tag string) (model.Sna
 // ListSnapshots returns a team's snapshots, newest first. Snapshots of a
 // team that has since been deleted are still listed.
 func (s *Store) ListSnapshots(ctx context.Context, team string) ([]model.SnapshotMeta, error) {
-	rows, err := s.readDB().QueryContext(ctx,
-		`SELECT meta FROM snapshots WHERE team = ? ORDER BY created_at DESC, id DESC`, team)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.SnapshotMeta{}
-	for rows.Next() {
+	return querySlice(ctx, s.readDB(), func(row scanner) (model.SnapshotMeta, error) {
 		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
 		var m model.SnapshotMeta
-		if err := json.Unmarshal([]byte(raw), &m); err != nil {
-			return nil, fmt.Errorf("snapshot meta: %w", err)
+		if err := row.Scan(&raw); err != nil {
+			return m, err
 		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			return m, fmt.Errorf("snapshot meta: %w", err)
+		}
+		return m, nil
+	}, `SELECT meta FROM snapshots WHERE team = ? ORDER BY created_at DESC, id DESC`, team)
 }
 
 // DeleteSnapshot removes one snapshot.
@@ -199,21 +191,10 @@ func (s *Store) RestoreSnapshot(ctx context.Context, team, id string, dryRun boo
 }
 
 func runningAgents(ctx context.Context, q queryer, team string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT name FROM agents WHERE team = ? AND status = ? ORDER BY name`,
-		team, model.AgentRunning)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var names []string
-	for rows.Next() {
+	return querySlice(ctx, q, func(row scanner) (string, error) {
 		var n string
-		if err := rows.Scan(&n); err != nil {
-			return nil, err
-		}
-		names = append(names, n)
-	}
-	return names, rows.Err()
+		return n, row.Scan(&n)
+	}, `SELECT name FROM agents WHERE team = ? AND status = ? ORDER BY name`, team, model.AgentRunning)
 }
 
 // restoreTeamRow updates the teams row in place, or inserts it for a
@@ -339,20 +320,11 @@ func insertRows(ctx context.Context, tx *sql.Tx, table, team string, rows []map[
 }
 
 func tableColumns(ctx context.Context, q queryer, table string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var cols []string
-	for rows.Next() {
+	cols, err := querySlice(ctx, q, func(row scanner) (string, error) {
 		var c string
-		if err := rows.Scan(&c); err != nil {
-			return nil, err
-		}
-		cols = append(cols, c)
-	}
-	if err := rows.Err(); err != nil {
+		return c, row.Scan(&c)
+	}, `SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
 		return nil, err
 	}
 	if len(cols) == 0 {
