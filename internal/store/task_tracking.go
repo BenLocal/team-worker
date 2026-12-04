@@ -139,7 +139,32 @@ func (s *Store) enrichTaskTracking(ctx context.Context, team string, tasks []mod
 	if len(tasks) == 0 {
 		return nil
 	}
-	cps, err := s.ListCheckpoints(ctx, team)
+	taskIDs := make([]string, len(tasks))
+	waitIDs := []string{}
+	for i, t := range tasks {
+		taskIDs[i] = t.ID
+		if len(t.Progress) > 0 {
+			if id := t.Progress[len(t.Progress)-1].CheckpointID; id != "" {
+				waitIDs = append(waitIDs, id)
+			}
+		}
+	}
+	tasksJSON, err := json.Marshal(taskIDs)
+	if err != nil {
+		return err
+	}
+	waitsJSON, err := json.Marshal(waitIDs)
+	if err != nil {
+		return err
+	}
+	// Open checkpoints determine the next one for a task. Its latest report can
+	// still refer to a closed checkpoint. Row order breaks equal due-time ties.
+	cps, err := queryCheckpoints(ctx, s.db, `SELECT body FROM checkpoints WHERE rowid IN (
+		SELECT rowid FROM checkpoints WHERE team=? AND task_id IN (SELECT value FROM json_each(?))
+			AND status NOT IN ('completed', 'canceled')
+		UNION
+		SELECT rowid FROM checkpoints WHERE team=? AND id IN (SELECT value FROM json_each(?))
+	) ORDER BY rowid`, team, string(tasksJSON), team, string(waitsJSON))
 	if err != nil {
 		return err
 	}

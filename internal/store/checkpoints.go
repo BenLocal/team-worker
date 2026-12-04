@@ -150,7 +150,11 @@ func (s *Store) ListCheckpoints(ctx context.Context, team string) ([]model.Check
 	if err := requireTeam(ctx, s.db, team); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT body FROM checkpoints WHERE team=? ORDER BY rowid", team)
+	return queryCheckpoints(ctx, s.db, "SELECT body FROM checkpoints WHERE team=? ORDER BY rowid", team)
+}
+
+func queryCheckpoints(ctx context.Context, q queryer, query string, args ...any) ([]model.Checkpoint, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

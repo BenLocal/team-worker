@@ -77,6 +77,28 @@ func TestTaskWaitingReferencesStayLive(t *testing.T) {
 	if got.NextCheckpoint != nil || got.WaitCheckpoint.Status != "canceled" {
 		t.Fatalf("stale trigger: %+v", got)
 	}
+	var wantNextID string
+	for i, key := range []string{"later", "first at earlier time", "second at earlier time"} {
+		due := cp.DueAt.Add(time.Hour)
+		if i > 0 {
+			due = cp.DueAt
+		}
+		next, err := s.CreateCheckpoint(ctx, "demo", CreateCheckpointInput{
+			TaskID: task.ID, Key: key, DueAt: due, ResultDueAt: due.Add(time.Hour),
+			AckTimeoutSeconds: 300, EscalateAfterSeconds: 600, Action: "Sample", ExpectedEvidence: "Report", Caller: "alice",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			wantNextID = next.ID
+		}
+	}
+	got, err = s.GetTask(ctx, "demo", task.ID)
+	if err != nil || got.NextCheckpoint == nil || got.NextCheckpoint.ID != wantNextID ||
+		got.WaitCheckpoint == nil || got.WaitCheckpoint.ID != p.CheckpointID || got.ExecutionState != "follow_up" {
+		t.Fatalf("expected first open checkpoint at the earliest time and the original wait reference, got %+v, %v", got, err)
+	}
 	other, err := s.CreateTask(ctx, "demo", CreateTaskInput{Subject: "Other", Owner: "alice"})
 	if err != nil {
 		t.Fatal(err)
