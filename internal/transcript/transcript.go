@@ -8,9 +8,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
+)
+
+const (
+	// MaxToolContentBytes caps a single stored tool output (shell stdout, diff,
+	// MCP response) so one noisy command cannot bloat transcripts.db or slow
+	// down Web board loads.
+	MaxToolContentBytes = 64 << 10
+	// MaxMessageContentBytes caps non-tool messages (prompts, assistant replies).
+	MaxMessageContentBytes = 256 << 10
+	// DefaultMaxMessagesPerAgent is how many recent messages Maintain keeps per
+	// (team, agent).
+	DefaultMaxMessagesPerAgent = 2000
+	// DefaultSessionRetention is how long ended sessions are kept before pruning.
+	DefaultSessionRetention = 30 * 24 * time.Hour
 )
 
 // Session records one app-server run and its Codex thread metadata.
@@ -44,9 +60,25 @@ type Message struct {
 	CreatedAt string `json:"createdAt"`
 }
 
+// MaintenanceStats reports what Maintain cleaned up.
+type MaintenanceStats struct {
+	MessagesDeleted   int64
+	MessagesTruncated int64
+	SessionsDeleted   int64
+	Vacuumed          bool
+}
+
+// Total reports how many rows Maintain modified.
+func (m MaintenanceStats) Total() int64 {
+	return m.MessagesDeleted + m.MessagesTruncated + m.SessionsDeleted
+}
+
 // Store wraps the dedicated SQLite database for agent transcripts.
+// Writes are serialized in-process via writeMu while WAL mode lets read queries
+// run concurrently on the remaining pool connections.
 type Store struct {
-	db *sql.DB
+	db      *sql.DB
+	writeMu sync.Mutex
 }
 
 const schemaSQL = `
@@ -80,7 +112,9 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_team_agent ON messages(team, agent, id);
+CREATE INDEX IF NOT EXISTS idx_messages_team_agent_thread ON messages(team, agent, thread_id, id);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, id);
+CREATE INDEX IF NOT EXISTS idx_sessions_team_agent_id ON sessions(team, agent, id);
 `
 
 // Open creates or opens the transcript SQLite database at path.
@@ -88,12 +122,12 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create transcript db dir: %w", err)
 	}
-	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-8000)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open transcript db: %w", err)
 	}
-	db.SetMaxOpenConns(1)
+	db.SetMaxOpenConns(4)
 	if _, err := db.Exec(schemaSQL); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("init transcript schema: %w", err)
@@ -117,6 +151,58 @@ func nowTS() string {
 	return time.Now().UTC().Format(time.RFC3339Nano)
 }
 
+func maxContentBytesForRole(role string) int {
+	if role == "tool" {
+		return MaxToolContentBytes
+	}
+	return MaxMessageContentBytes
+}
+
+// truncateContent keeps the head and tail of s when len(s) exceeds maxBytes,
+// cutting on valid UTF-8 rune boundaries so multibyte characters stay intact.
+func truncateContent(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	omitted := len(s) - maxBytes
+	marker := fmt.Sprintf("\n... [truncated %d bytes] ...\n", omitted)
+	budget := maxBytes - len(marker)
+	if budget <= 16 {
+		return cutUTF8Prefix(s, maxBytes)
+	}
+	headBudget := (budget * 2) / 3
+	tailBudget := budget - headBudget
+	head := cutUTF8Prefix(s, headBudget)
+	tail := cutUTF8Suffix(s, tailBudget)
+	actualOmitted := len(s) - len(head) - len(tail)
+	if actualOmitted <= 0 {
+		return s
+	}
+	return head + fmt.Sprintf("\n... [truncated %d bytes] ...\n", actualOmitted) + tail
+}
+
+func cutUTF8Prefix(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	i := maxBytes
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i]
+}
+
+func cutUTF8Suffix(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	i := len(s) - maxBytes
+	for i < len(s) && !utf8.RuneStart(s[i]) {
+		i++
+	}
+	return s[i:]
+}
+
 // UpsertSession records or updates a session row when a thread starts or resumes.
 func (s *Store) UpsertSession(ctx context.Context, sess Session) error {
 	if s == nil || s.db == nil {
@@ -125,6 +211,8 @@ func (s *Store) UpsertSession(ctx context.Context, sess Session) error {
 	if sess.StartedAt == "" {
 		sess.StartedAt = nowTS()
 	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO sessions (team, agent, run_id, thread_id, model, cwd, instructions, started_at, ended_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -142,6 +230,8 @@ func (s *Store) UpdateInstructions(ctx context.Context, team, agent, runID, inst
 	if s == nil || s.db == nil {
 		return nil
 	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
 UPDATE sessions SET instructions = ? WHERE team = ? AND agent = ? AND run_id = ?
 `, instructions, team, agent, runID)
@@ -153,13 +243,16 @@ func (s *Store) EndSession(ctx context.Context, team, agent, runID string) error
 	if s == nil || s.db == nil {
 		return nil
 	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
 UPDATE sessions SET ended_at = ? WHERE team = ? AND agent = ? AND run_id = ? AND ended_at = ''
 `, nowTS(), team, agent, runID)
 	return err
 }
 
-// AppendMessage inserts one conversation message into the transcript database.
+// AppendMessage inserts one conversation message into the transcript database,
+// capping oversized payloads to keep storage and read latency bounded.
 func (s *Store) AppendMessage(ctx context.Context, msg Message) error {
 	if s == nil || s.db == nil {
 		return nil
@@ -170,6 +263,9 @@ func (s *Store) AppendMessage(ctx context.Context, msg Message) error {
 	if msg.Metadata == "" {
 		msg.Metadata = "{}"
 	}
+	msg.Content = truncateContent(msg.Content, maxContentBytesForRole(msg.Role))
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO messages (team, agent, run_id, thread_id, turn_id, item_id, role, kind, content, metadata, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -231,14 +327,28 @@ FROM (
 
 // ListSessions returns recorded sessions for an agent, newest first.
 func (s *Store) ListSessions(ctx context.Context, team, agent string, limit int) ([]Session, error) {
+	return s.listSessions(ctx, team, agent, limit, true)
+}
+
+// ListSessionSummaries returns recorded sessions for an agent without the
+// bulky developer instructions column, keeping API and Web board loads light.
+func (s *Store) ListSessionSummaries(ctx context.Context, team, agent string, limit int) ([]Session, error) {
+	return s.listSessions(ctx, team, agent, limit, false)
+}
+
+func (s *Store) listSessions(ctx context.Context, team, agent string, limit int, includeInstructions bool) ([]Session, error) {
 	if s == nil || s.db == nil {
 		return []Session{}, nil
 	}
 	if limit <= 0 {
 		limit = 20
 	}
+	instCol := "''"
+	if includeInstructions {
+		instCol = "instructions"
+	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, team, agent, run_id, thread_id, model, cwd, instructions, started_at, ended_at
+SELECT id, team, agent, run_id, thread_id, model, cwd, `+instCol+`, started_at, ended_at
 FROM sessions
 WHERE team = ? AND agent = ?
 ORDER BY id DESC
@@ -257,4 +367,136 @@ LIMIT ?
 		out = append(out, sess)
 	}
 	return out, rows.Err()
+}
+
+// Maintain prunes messages beyond maxMessagesPerAgent per (team, agent), trims
+// oversized historical messages, removes aged ended sessions, checkpoints the
+// WAL, and vacuums when significant free space can be reclaimed.
+func (s *Store) Maintain(ctx context.Context, maxMessagesPerAgent int, sessionRetention time.Duration) (MaintenanceStats, error) {
+	var stats MaintenanceStats
+	if s == nil || s.db == nil {
+		return stats, nil
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	if maxMessagesPerAgent > 0 {
+		type key struct{ team, agent string }
+		rows, err := s.db.QueryContext(ctx, `
+SELECT team, agent FROM messages GROUP BY team, agent HAVING COUNT(*) > ?
+`, maxMessagesPerAgent)
+		if err != nil {
+			return stats, err
+		}
+		var over []key
+		for rows.Next() {
+			var k key
+			if err := rows.Scan(&k.team, &k.agent); err != nil {
+				_ = rows.Close()
+				return stats, err
+			}
+			over = append(over, k)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return stats, err
+		}
+		_ = rows.Close()
+
+		for _, k := range over {
+			var cutoff int64
+			err := s.db.QueryRowContext(ctx, `
+SELECT id FROM messages
+WHERE team = ? AND agent = ?
+ORDER BY id DESC
+LIMIT 1 OFFSET ?
+`, k.team, k.agent, maxMessagesPerAgent-1).Scan(&cutoff)
+			if err == sql.ErrNoRows {
+				continue
+			}
+			if err != nil {
+				return stats, err
+			}
+			res, err := s.db.ExecContext(ctx, `
+DELETE FROM messages WHERE team = ? AND agent = ? AND id < ?
+`, k.team, k.agent, cutoff)
+			if err != nil {
+				return stats, err
+			}
+			n, _ := res.RowsAffected()
+			stats.MessagesDeleted += n
+		}
+	}
+
+	// Trim legacy oversized messages created before write-time capping existed.
+	type bigRow struct {
+		id      int64
+		role    string
+		content string
+	}
+	bigRows, err := s.db.QueryContext(ctx, `
+SELECT id, role, content FROM messages
+WHERE (role = 'tool' AND length(CAST(content AS BLOB)) > ?)
+   OR (role != 'tool' AND length(CAST(content AS BLOB)) > ?)
+LIMIT 200
+`, MaxToolContentBytes, MaxMessageContentBytes)
+	if err != nil {
+		return stats, err
+	}
+	var toTrim []bigRow
+	for bigRows.Next() {
+		var r bigRow
+		if err := bigRows.Scan(&r.id, &r.role, &r.content); err != nil {
+			_ = bigRows.Close()
+			return stats, err
+		}
+		toTrim = append(toTrim, r)
+	}
+	if err := bigRows.Err(); err != nil {
+		_ = bigRows.Close()
+		return stats, err
+	}
+	_ = bigRows.Close()
+
+	for _, r := range toTrim {
+		trimmed := truncateContent(r.content, maxContentBytesForRole(r.role))
+		if trimmed == r.content {
+			continue
+		}
+		res, err := s.db.ExecContext(ctx, `UPDATE messages SET content = ? WHERE id = ?`, trimmed, r.id)
+		if err != nil {
+			return stats, err
+		}
+		n, _ := res.RowsAffected()
+		stats.MessagesTruncated += n
+	}
+
+	if sessionRetention > 0 {
+		cutoffTS := time.Now().UTC().Add(-sessionRetention).Format(time.RFC3339Nano)
+		res, err := s.db.ExecContext(ctx, `
+DELETE FROM sessions
+WHERE ended_at != '' AND ended_at < ?
+  AND id NOT IN (SELECT MAX(id) FROM sessions GROUP BY team, agent)
+`, cutoffTS)
+		if err != nil {
+			return stats, err
+		}
+		n, _ := res.RowsAffected()
+		stats.SessionsDeleted += n
+	}
+
+	_, _ = s.db.ExecContext(ctx, `PRAGMA optimize`)
+	_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+
+	var pageCount, freeCount int64
+	if err := s.db.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&pageCount); err == nil {
+		if err := s.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&freeCount); err == nil {
+			if freeCount > 1000 && pageCount > 0 && freeCount*5 >= pageCount {
+				if _, err := s.db.ExecContext(ctx, `VACUUM`); err == nil {
+					stats.Vacuumed = true
+				}
+			}
+		}
+	}
+	return stats, nil
 }

@@ -89,7 +89,7 @@ func (s *Server) agentTranscript(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]any{"team": team, "agent": name, "sessions": []transcript.Session{}, "messages": []transcript.Message{}}, nil)
 		return
 	}
-	sessions, err := s.transcripts.ListSessions(r.Context(), team, name, 20)
+	sessions, err := s.transcripts.ListSessionSummaries(r.Context(), team, name, 20)
 	if err != nil {
 		respond(w, nil, err)
 		return

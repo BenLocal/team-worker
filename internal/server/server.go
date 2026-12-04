@@ -17,6 +17,7 @@ import (
 	"github.com/benlocal/team-worker/internal/config"
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/proc"
+	"github.com/benlocal/team-worker/internal/runner"
 	"github.com/benlocal/team-worker/internal/store"
 	"github.com/benlocal/team-worker/internal/transcript"
 )
@@ -66,7 +67,9 @@ type Server struct {
 	conduct               conductors
 	memory                memberMemory
 	// restoreMu keeps restores from resuming the same agent twice.
-	restoreMu         sync.Mutex
+	restoreMu sync.Mutex
+	// restoreResume overrides runner.Resume in unit tests.
+	restoreResume     func(context.Context, runner.Env, runner.ResumeRequest) (runner.Result, error)
 	vikunjaSettingsMu sync.Mutex
 	instSync          instructionSync
 	bgMu              sync.Mutex

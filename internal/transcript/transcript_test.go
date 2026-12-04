@@ -2,9 +2,14 @@ package transcript
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 func TestStoreLifecycle(t *testing.T) {
@@ -62,6 +67,14 @@ func TestStoreLifecycle(t *testing.T) {
 		t.Fatalf("unexpected session: %+v", sessions[0])
 	}
 
+	summaries, err := st.ListSessionSummaries(ctx, "demo", "alice", 10)
+	if err != nil || len(summaries) != 1 {
+		t.Fatalf("ListSessionSummaries: %v, len=%d", err, len(summaries))
+	}
+	if summaries[0].Instructions != "" || summaries[0].ThreadID != "thr-1" {
+		t.Fatalf("summary should omit instructions: %+v", summaries[0])
+	}
+
 	msgs, err := st.ListMessages(ctx, "demo", "alice", "", 10)
 	if err != nil || len(msgs) != 2 {
 		t.Fatalf("ListMessages: %v, len=%d", err, len(msgs))
@@ -69,4 +82,111 @@ func TestStoreLifecycle(t *testing.T) {
 	if msgs[0].Role != "user" || msgs[1].Content != "done!" {
 		t.Fatalf("unexpected messages: %+v", msgs)
 	}
+}
+
+func TestAppendTruncatesOversizedContentSafely(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "transcripts.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	hugeTool := "HEAD-" + strings.Repeat("中文输出日志", 12000) + "-TAIL"
+	if err := st.AppendMessage(ctx, Message{
+		Team: "demo", Agent: "alice", RunID: "run-1", ThreadID: "thr-1",
+		Role: "tool", Kind: "commandExecution", Content: hugeTool,
+	}); err != nil {
+		t.Fatalf("AppendMessage: %v", err)
+	}
+
+	msgs, err := st.ListMessages(ctx, "demo", "alice", "", 10)
+	if err != nil || len(msgs) != 1 {
+		t.Fatalf("ListMessages: %v, len=%d", err, len(msgs))
+	}
+	got := msgs[0].Content
+	if len(got) > MaxToolContentBytes+64 {
+		t.Fatalf("truncated length = %d, exceeds cap %d", len(got), MaxToolContentBytes)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatal("truncated content broke UTF-8 boundary")
+	}
+	if !strings.HasPrefix(got, "HEAD-") || !strings.HasSuffix(got, "-TAIL") || !strings.Contains(got, "[truncated ") {
+		t.Fatalf("expected head, tail, and marker; got len=%d", len(got))
+	}
+}
+
+func TestMaintainPrunesMessagesTrimsLegacyAndConcurrentReads(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "transcripts.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	oldTS := time.Now().UTC().Add(-60 * 24 * time.Hour).Format(time.RFC3339Nano)
+	if err := st.UpsertSession(ctx, Session{
+		Team: "demo", Agent: "alice", RunID: "run-old", ThreadID: "thr-old", StartedAt: oldTS, EndedAt: oldTS,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertSession(ctx, Session{
+		Team: "demo", Agent: "alice", RunID: "run-new", ThreadID: "thr-new",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := range 25 {
+		if err := st.AppendMessage(ctx, Message{
+			Team: "demo", Agent: "alice", RunID: "run-new", ThreadID: "thr-new",
+			Role: "assistant", Kind: "agentMessage", Content: fmt.Sprintf("msg-%02d", i),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Insert one oversized legacy tool message directly to verify Maintain trims it.
+	legacyHuge := "LEGACY-" + strings.Repeat("x", MaxToolContentBytes+5000) + "-END"
+	if _, err := st.db.ExecContext(ctx, `
+INSERT INTO messages (team, agent, run_id, thread_id, role, kind, content, metadata, created_at)
+VALUES ('demo', 'alice', 'run-new', 'thr-new', 'tool', 'commandExecution', ?, '{}', ?)
+`, legacyHuge, nowTS()); err != nil {
+		t.Fatal(err)
+	}
+
+	stats, err := st.Maintain(ctx, 10, 30*24*time.Hour)
+	if err != nil {
+		t.Fatalf("Maintain: %v", err)
+	}
+	if stats.MessagesDeleted != 16 || stats.MessagesTruncated != 1 || stats.SessionsDeleted != 1 {
+		t.Fatalf("unexpected maintain stats: %+v", stats)
+	}
+
+	msgs, err := st.ListMessages(ctx, "demo", "alice", "", 50)
+	if err != nil || len(msgs) != 10 {
+		t.Fatalf("after prune len = %d (%v), want 10", len(msgs), err)
+	}
+	last := msgs[len(msgs)-1]
+	if last.Role != "tool" || len(last.Content) > MaxToolContentBytes+64 || !strings.Contains(last.Content, "[truncated ") {
+		t.Fatalf("legacy oversized message not trimmed: len=%d", len(last.Content))
+	}
+
+	sessions, err := st.ListSessionSummaries(ctx, "demo", "alice", 10)
+	if err != nil || len(sessions) != 1 || sessions[0].RunID != "run-new" {
+		t.Fatalf("unexpected sessions after prune: %+v (%v)", sessions, err)
+	}
+
+	// Verify concurrent writes and reads under WAL pool.
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Go(func() {
+			for i := range 15 {
+				_ = st.AppendMessage(ctx, Message{
+					Team: "demo", Agent: "alice", RunID: "run-new", ThreadID: "thr-new",
+					Role: "assistant", Kind: "agentMessage", Content: fmt.Sprintf("w%d-%d", g, i),
+				})
+				_, _ = st.ListMessages(ctx, "demo", "alice", "thr-new", 20)
+			}
+		})
+	}
+	wg.Wait()
 }

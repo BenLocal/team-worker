@@ -20,6 +20,7 @@ import (
 	"github.com/benlocal/team-worker/internal/config"
 	"github.com/benlocal/team-worker/internal/runner"
 	"github.com/benlocal/team-worker/internal/store"
+	"github.com/benlocal/team-worker/internal/transcript"
 )
 
 type Options struct {
@@ -147,7 +148,7 @@ func Run(ctx context.Context, opts Options) error {
 	workers.Go(func() { handler.runMemory(baseCtx) })
 	workers.Go(func() { runCheckpoints(baseCtx, st, log) })
 	workers.Go(func() { runVikunjaHooks(baseCtx, st, log) })
-	workers.Go(func() { runMaintenance(baseCtx, st, log) })
+	workers.Go(func() { runMaintenance(baseCtx, st, handler.transcripts, log) })
 	workers.Go(func() { runCostSync(baseCtx, handler, st, log) })
 	workers.Go(func() { NewNudger(st, handler.AppServer(), log).Run(baseCtx) })
 	workers.Go(func() {
@@ -194,7 +195,7 @@ const MaintenanceInterval = 6 * time.Hour
 // running agents so budgets are enforced even when agents stay alive long-term.
 const CostSyncInterval = 5 * time.Minute
 
-func runMaintenance(ctx context.Context, st *store.Store, log *slog.Logger) {
+func runMaintenance(ctx context.Context, st *store.Store, ts *transcript.Store, log *slog.Logger) {
 	initial := time.NewTimer(time.Minute)
 	defer initial.Stop()
 	select {
@@ -208,11 +209,23 @@ func runMaintenance(ctx context.Context, st *store.Store, log *slog.Logger) {
 			if ctx.Err() == nil {
 				log.Warn("store maintenance", "err", err)
 			}
-			return
-		}
-		if stats.Total() > 0 {
+		} else if stats.Total() > 0 {
 			log.Info("store maintenance", "events_deleted", stats.EventsDeleted,
 				"vikunja_deleted", stats.VikunjaDeleted, "idempotency_deleted", stats.IdempotencyDeleted)
+		}
+		if ts != nil {
+			tstats, err := ts.Maintain(ctx, transcript.DefaultMaxMessagesPerAgent, transcript.DefaultSessionRetention)
+			if err != nil {
+				if ctx.Err() == nil {
+					log.Warn("transcript maintenance", "err", err)
+				}
+			} else if tstats.Total() > 0 || tstats.Vacuumed {
+				log.Info("transcript maintenance",
+					"messages_deleted", tstats.MessagesDeleted,
+					"messages_truncated", tstats.MessagesTruncated,
+					"sessions_deleted", tstats.SessionsDeleted,
+					"vacuumed", tstats.Vacuumed)
+			}
 		}
 	}
 	run()
