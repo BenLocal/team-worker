@@ -66,7 +66,7 @@ fi
 
 echo "building binaries for $rev"
 "$ROOT/docker/team-worker.sh" bins >/dev/null
-cp "$ROOT/docker/container-entrypoint.sh" "$ROOT/docker/docker-entrypoint.sh" "$ROOT/docker/desktop.sh" "$ROOT/bin/docker/"
+cp "$ROOT/docker/container-entrypoint.sh" "$ROOT/docker/docker-entrypoint.sh" "$ROOT/docker/desktop.sh" "$ROOT/docker/dind-cleanup.sh" "$ROOT/bin/docker/"
 rm -rf "$ROOT/bin/docker/systemd" && cp -r "$ROOT/docker/systemd" "$ROOT/bin/docker/systemd"
 rm -rf "$ROOT/bin/docker/nginx" && mkdir "$ROOT/bin/docker/nginx"
 cp "$ROOT/docker/nginx.conf" "$ROOT/bin/docker/nginx/team-worker.conf"
@@ -99,11 +99,13 @@ COPY team-worker team-workerd team-worker-ops /usr/local/bin/
 COPY container-entrypoint.sh /usr/local/bin/container-entrypoint
 COPY docker-entrypoint.sh /usr/local/bin/team-worker-docker-entrypoint
 COPY desktop.sh /usr/local/bin/team-worker-desktop
+COPY dind-cleanup.sh /usr/local/bin/team-worker-dind-cleanup
 COPY systemd/ /etc/systemd/system/
 COPY nginx/ /etc/nginx/
 RUN rm -rf /opt/team-worker/skills
 COPY skills/ /opt/team-worker/skills/
-RUN chmod 755 /usr/local/bin/container-entrypoint /usr/local/bin/team-worker-docker-entrypoint /usr/local/bin/team-worker-desktop \
+RUN chmod 755 /usr/local/bin/container-entrypoint /usr/local/bin/team-worker-docker-entrypoint /usr/local/bin/team-worker-desktop /usr/local/bin/team-worker-dind-cleanup \
+    && ln -sf /etc/systemd/system/team-worker-dind-cleanup.timer /etc/systemd/system/timers.target.wants/team-worker-dind-cleanup.timer \
     && chmod -R a+rX /opt/team-worker/skills
 ENV $daemon_env
 USER node

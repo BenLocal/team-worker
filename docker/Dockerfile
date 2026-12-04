@@ -121,6 +121,7 @@ COPY docker/subpath.js /etc/nginx/subpath.js
 COPY docker/systemd/ /etc/systemd/system/
 RUN systemctl enable docker.service magpie.service team-worker.service \
        team-worker-desktop.service team-worker-skills-update.timer \
+       team-worker-dind-cleanup.timer \
     && systemctl mask getty.target console-getty.service systemd-udevd.service \
        systemd-udevd-control.socket systemd-udevd-kernel.socket systemd-logind.service \
        nginx.service \
@@ -136,6 +137,7 @@ RUN rm -rf /opt/team-worker/skills/embed.go \
 COPY --chmod=755 docker/container-entrypoint.sh /usr/local/bin/container-entrypoint
 COPY --chmod=755 docker/docker-entrypoint.sh /usr/local/bin/team-worker-docker-entrypoint
 COPY --chmod=755 docker/desktop.sh /usr/local/bin/team-worker-desktop
+COPY --chmod=755 docker/dind-cleanup.sh /usr/local/bin/team-worker-dind-cleanup
 USER node
 WORKDIR /workspace
 EXPOSE 8080

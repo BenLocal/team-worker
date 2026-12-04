@@ -1,0 +1,14 @@
+[Unit]
+Description=Clean up stale inner DinD containers, images, and cache
+Requisite=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+EnvironmentFile=-/run/team-worker/agent.env
+ExecStart=/usr/local/bin/team-worker-dind-cleanup
+TimeoutStartSec=10min
+StandardOutput=journal+console
+StandardError=journal+console

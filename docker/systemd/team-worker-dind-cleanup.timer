@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodically clean up stale inner DinD containers and images
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=2min
+Persistent=true
+Unit=team-worker-dind-cleanup.service
+
+[Install]
+WantedBy=timers.target
