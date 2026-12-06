@@ -1,0 +1,59 @@
+# Unified Magpie and team-worker container configuration.
+# Imported on every start by `team-worker-ops magpie` and `team-worker-ops apply`.
+# Standalone files in /etc/team-worker/*.yaml or TEAM_WORKER_*_FILE override matching sections.
+
+providers:
+  - id: internal
+    api: openai
+    url_env: LLM_API_BASE
+    key: ""
+    models:
+      - deepseek-v4.1-flash
+
+groups: []
+# groups:
+#   - id: coding
+#     models: [internal/deepseek-v4.1-flash, backup/another-model]
+#     routing: order
+#     stays: "off"
+
+codex:
+  model: internal/deepseek-v4.1-flash
+  # effort: high   # minimal / low / medium / high / xhigh
+
+skills:
+  sources:
+    - source: /opt/agent-desktop/skills
+      agents: [codex]
+    - source: /opt/team-worker/skills
+      agents: [codex]
+    # - source: /workspace/team-skills/skills
+    #   agents: [codex]
+
+mcp:
+  servers:
+    - name: magpie-memory
+      transport: http
+      url: http://127.0.0.1:3425/mcp/magpie/memory
+      agents: [codex]
+
+# env:
+#   agents: [codex]
+#   vars:
+#     SERVICE_TOKEN: "<value>"
+#   files:
+#     - path: /home/node/.config/team-worker/git-credentials
+#       content: |
+#         https://user:token@git.example.internal
+
+# plugins:
+#   - your-plugin@1.0.0
+#   - /workspace/my-plugin.js
+
+# instructions:
+#   shared: |
+#     Report progress clearly.
+#   agents: [codex]
+#   extra:
+#     codex: |
+#       Include verification results when finishing a task.

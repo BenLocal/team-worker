@@ -99,7 +99,6 @@ ENV PATH="/opt/team-worker/bin:/opt/venv/bin:${PATH}" HOME=/home/node TERM=xterm
     TEAM_WORKER_DATA_DIR=/home/node/.team-worker MAGPIE_ADDR=127.0.0.1:3425 \
     TEAM_WORKER_HTTP_ADDR=127.0.0.1:8082 TEAM_WORKER_BOARD=1 TEAM_WORKER_WEB_BASE_PATH=/team-worker \
     TEAM_WORKER_BOARD_LINKS="Magpie=/magpie/" \
-    TEAM_WORKER_PROVIDERS_FILE=/etc/team-worker/providers.yaml \
     MAGPIE_BUN=/usr/local/bin/bun \
     TEAM_WORKER_DESKTOP=1 DISPLAY=:99 DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/team-worker-desktop/bus \
     SAL_USE_VCLPLUGIN=gtk3 LANG=C.UTF-8
@@ -110,8 +109,7 @@ COPY --from=docker /usr/local/bin/docker /usr/local/bin/dockerd \
     /usr/local/bin/ctr /usr/local/bin/runc /usr/local/bin/
 COPY --from=docker /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
 COPY --from=bins team-worker team-workerd team-worker-ops /usr/local/bin/
-# Login shells (a window opened by hand in tmux) reset PATH from /etc/profile;
-# keep the mounted binaries first there too.
+# Login shells reset PATH from /etc/profile; keep the mounted binaries first there too.
 RUN mkdir -p /opt/team-worker/bin \
     && printf 'export PATH="/opt/team-worker/bin:/opt/venv/bin:$PATH"\n' > /etc/profile.d/team-worker.sh
 COPY docker/nginx.conf /etc/nginx/team-worker.conf

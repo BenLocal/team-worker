@@ -42,7 +42,11 @@ func readPlugins(path string) ([]string, error) {
 	if !ok || !keysExactly(config, "plugins") {
 		return nil, errors.New("plugin.yaml must contain only a plugins list")
 	}
-	plugins, ok := stringList(config["plugins"])
+	return parsePluginSpecs(config["plugins"])
+}
+
+func parsePluginSpecs(v any) ([]string, error) {
+	plugins, ok := stringList(v)
 	if ok {
 		for _, spec := range plugins {
 			if strings.HasPrefix(spec, "-") {
@@ -78,6 +82,15 @@ func configurePlugins(path string, out, errOut io.Writer) ([]int, error) {
 	plugins, err := readPlugins(path)
 	if err != nil || len(plugins) == 0 {
 		return nil, err
+	}
+	return configurePluginList(plugins, out, errOut)
+}
+
+// configurePluginList installs plugins and returns the 1-based indexes of
+// those that failed to install.
+func configurePluginList(plugins []string, out, errOut io.Writer) ([]int, error) {
+	if len(plugins) == 0 {
+		return nil, nil
 	}
 	profile := filepath.Join(configHome(), "magpie/plugins.json")
 	stateFile := filepath.Join(configHome(), "team-worker-docker/plugin-sources.json")

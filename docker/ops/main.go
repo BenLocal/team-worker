@@ -21,7 +21,7 @@ func main() {
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 	}
 	root.AddCommand(
-		proxyCmd(), magpieCmd(), pluginsCmd(), skillsCmd(), mcpCmd(), promptCmd(),
+		applyCmd(), proxyCmd(), magpieCmd(), pluginsCmd(), skillsCmd(), mcpCmd(), promptCmd(),
 		envCmd(), systemdCmd(), maskingCmd(),
 	)
 	if err := root.Execute(); err != nil {

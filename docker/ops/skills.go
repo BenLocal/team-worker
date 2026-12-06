@@ -4,30 +4,34 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 )
 
-// skillsCmd imports the skill sources in skills.yaml through Magpie Library
-// before the leader starts; --update refreshes Git skills hourly.
+// skillsCmd imports the skill sources in skills.yaml or config.yaml through
+// Magpie Library before the leader starts; --update refreshes Git skills hourly.
 func skillsCmd() *cobra.Command {
 	var update bool
 	cmd := &cobra.Command{
 		Use:   "skills [--update] [FILE]",
-		Short: "Install skill sources from skills.yaml through Magpie Library",
+		Short: "Install skill sources from skills.yaml or config.yaml through Magpie Library",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			path := os.Getenv("TEAM_WORKER_SKILLS_FILE")
-			if path == "" {
-				path = "/etc/team-worker/skills.yaml"
-			}
+			var err error
 			if len(args) == 1 {
-				path = args[0]
+				err = configureSkills(magpieWebBase, args[0], update, cmd.OutOrStdout())
+			} else {
+				var sources []skillSource
+				sources, err = resolveSkillsSources()
+				if err == nil {
+					err = configureSkillSources(
+						func() (*Library, error) { return openLibrary(magpieWebBase) },
+						sources, update, cmd.OutOrStdout(),
+					)
+				}
 			}
-			err := configureSkills(magpieWebBase, path, update, cmd.OutOrStdout())
 			return failWith("skills setup failed: ", err)
 		},
 	}
@@ -45,6 +49,10 @@ func readSkillSources(path string) ([]skillSource, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseSkillSources(v)
+}
+
+func parseSkillSources(v any) ([]skillSource, error) {
 	config, ok := asMap(v)
 	if !ok || !keysExactly(config, "sources") {
 		return nil, errors.New("skills.yaml must contain only a sources list")
@@ -107,14 +115,17 @@ func expandUser(path string) string {
 
 func configureSkills(base, path string, update bool, out io.Writer) error {
 	sources, err := readSkillSources(path)
-	if err != nil || len(sources) == 0 {
-		return err
-	}
-	key, err := magpieWebKey()
 	if err != nil {
 		return err
 	}
-	lib, err := newLibrary(base, key)
+	return configureSkillSources(func() (*Library, error) { return openLibrary(base) }, sources, update, out)
+}
+
+func configureSkillSources(getLib func() (*Library, error), sources []skillSource, update bool, out io.Writer) error {
+	if len(sources) == 0 {
+		return nil
+	}
+	lib, err := getLib()
 	if err != nil {
 		return err
 	}

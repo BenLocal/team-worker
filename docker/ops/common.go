@@ -228,6 +228,33 @@ func newLibrary(base, key string) (*Library, error) {
 	return l, nil
 }
 
+// openLibrary signs into Magpie Web Library using the configured web key.
+func openLibrary(base string) (*Library, error) {
+	key, err := magpieWebKey()
+	if err != nil {
+		return nil, err
+	}
+	return newLibrary(base, key)
+}
+
+// lazyLibrary opens a single signed-in Library session on first use.
+type lazyLibrary struct {
+	base string
+	lib  *Library
+}
+
+func (l *lazyLibrary) get() (*Library, error) {
+	if l.lib != nil {
+		return l.lib, nil
+	}
+	lib, err := openLibrary(l.base)
+	if err != nil {
+		return nil, err
+	}
+	l.lib = lib
+	return lib, nil
+}
+
 // Request GETs route, or POSTs data as JSON when data is non-nil, and
 // decodes the JSON response.
 func (l *Library) Request(route string, data any) (any, error) {

@@ -21,7 +21,6 @@
 | `TEAM_WORKER_WORKSPACE` | daemon 的工作区模式：`auto`、`always` 或 `never`，决定 spawn 是否给 Agent 建 git worktree（见 [workspaces.md](workspaces.md)） | 配置文件中的 `workspace`，否则 `auto` |
 | `TEAM_WORKER_DEFAULT_PROFILE` | daemon 在 spawn 没指定 `--profile` 时用的运行配置（见 [profiles.md](profiles.md)） | 配置文件中的 `default_profile` |
 | `TEAM_WORKER_NO_AUTOSTART` | 设为任意值时不自动拉起服务 | 未设置 |
-| `TEAM_WORKER_START_BLOCKED_FILE` | keepalive 在该文件移除后才启动子进程；Docker 用于等待 provider Key 配置 | 未设置 |
 
 配置文件固定为 `~/.team-worker/config.json`，可设置 `data_dir`、`user`、`server_url`、`workspace`、`default_profile` 和 `remotes`（见下文「HTTP 远程调用」里的操作员模式）。`server_url` 会让本机所有命令都走远程，此时 API Key 由环境变量提供；服务端默认值保存在 SQLite。Unix socket 路径不能超过约 100 个字符；数据目录路径较长时，用 `TEAM_WORKER_SOCKET` 把 socket 放到短路径下。
 

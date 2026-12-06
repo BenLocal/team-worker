@@ -202,19 +202,7 @@ func ensureWebKey() (string, error) {
 			return "", err
 		}
 		data = []byte(hex.EncodeToString(raw) + "\n")
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-		if err != nil {
-			return "", err
-		}
-		if err := f.Chmod(0o600); err != nil {
-			f.Close()
-			return "", err
-		}
-		if _, err := f.Write(data); err != nil {
-			f.Close()
-			return "", err
-		}
-		if err := f.Close(); err != nil {
+		if err := writeAtomic(path, data, 0o600); err != nil {
 			return "", err
 		}
 	}

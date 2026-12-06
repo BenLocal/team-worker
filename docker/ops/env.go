@@ -49,6 +49,10 @@ func readEnvConfig(path string) (envConfig, error) {
 	if err != nil {
 		return envConfig{}, err
 	}
+	return parseEnvConfig(v)
+}
+
+func parseEnvConfig(v any) (envConfig, error) {
 	if v == nil {
 		return envConfig{}, nil
 	}
@@ -133,6 +137,10 @@ func configureEnv(base, path string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return configureEnvWithLib(func() (*Library, error) { return openLibrary(base) }, cfg, out)
+}
+
+func configureEnvWithLib(getLib func() (*Library, error), cfg envConfig, out io.Writer) error {
 	if len(cfg.vars) == 0 && len(cfg.files) == 0 {
 		return nil
 	}
@@ -141,11 +149,8 @@ func configureEnv(base, path string, out io.Writer) error {
 	var lib *Library
 	var view map[string]any
 	if len(cfg.vars) > 0 {
-		key, err := magpieWebKey()
-		if err != nil {
-			return err
-		}
-		if lib, err = newLibrary(base, key); err != nil {
+		var err error
+		if lib, err = getLib(); err != nil {
 			return err
 		}
 		if view, err = lib.View("/api/library", nil); err != nil {

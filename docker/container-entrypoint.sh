@@ -20,8 +20,8 @@ if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
 fi
 workspace=$(git rev-parse --show-toplevel)
 cd "$workspace"
-# Apply the file on every start, including docker start on an existing container.
-team-worker-ops magpie "${TEAM_WORKER_PROVIDERS_FILE:-/etc/team-worker/providers.yaml}"
+# Apply providers and model routing on every start, including docker start on an existing container.
+team-worker-ops magpie
 # Keep the browser sign-in stable on the same home volume.
 key_file="$HOME/.config/magpie/web.key"
 mkdir -p "$(dirname "$key_file")"
@@ -75,20 +75,7 @@ for ((i=0; i<150; i++)); do
     sleep 0.2
 done
 if [[ $ready != true ]]; then echo 'Magpie failed to start.' >&2; exit 1; fi
-team-worker-ops plugins \
-    "${TEAM_WORKER_PLUGIN_FILE:-/etc/team-worker/plugin.yaml}"
-# Privacy masking is on by default; a failure is reported and retried next start.
-team-worker-ops masking || echo 'Magpie privacy masking could not be turned on; retrying on the next start.' >&2
-# Apply Magpie Library environment variables and optional 0600 secret files
-# before skills sync so private Git credentials are already in place.
-team-worker-ops env \
-    "${TEAM_WORKER_ENV_CONFIG_FILE:-/etc/team-worker/env.yaml}"
-team-worker-ops skills \
-    "${TEAM_WORKER_SKILLS_FILE:-/etc/team-worker/skills.yaml}"
-team-worker-ops mcp \
-    "${TEAM_WORKER_MCP_FILE:-/etc/team-worker/mcp.yaml}"
-team-worker-ops prompt \
-    "${TEAM_WORKER_PROMPT_FILE:-/etc/team-worker/prompt.yaml}"
+team-worker-ops apply
 # team-workerd starts on the first CLI call, configured by the image's
 # environment: the HTTP API, the web board Nginx publishes under
 # /team-worker/ and its header links. Whichever process makes that call
@@ -130,7 +117,7 @@ for ((i=0; i<50; i++)); do
     sleep 0.2
 done
 if [[ $ready != true ]]; then echo 'The Web board failed to start.' >&2; exit 1; fi
-# Detaching tmux keeps agents alive; a failed Web service stops the container.
+# A failed Web service stops the container.
 set +e
 wait -n "${pids[@]}"
 status=$?

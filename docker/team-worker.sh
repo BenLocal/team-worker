@@ -18,11 +18,8 @@ usage() {
 Web 端口：TEAM_WORKER_WEB_PORT（默认 8080）；TEAM_WORKER_WEB_BIND（默认 127.0.0.1）
 访问地址：TEAM_WORKER_WEB_URL（例如 http://192.0.2.10:8080，无末尾斜线）
 二进制：TEAM_WORKER_BIN_DIR（默认仓库的 bin/docker；目录里有 team-worker 时只读挂载并优先使用）
-配置目录：TEAM_WORKER_CONFIG_DIR（默认 docker/magpie-config；可另含 env.yaml、gitconfig）
-启动配置：TEAM_WORKER_PROVIDERS_FILE（宿主机 providers.yaml 路径）
-技能来源：TEAM_WORKER_SKILLS_FILE（宿主机 skills.yaml 路径）
-Instructions 配置：TEAM_WORKER_PROMPT_FILE（宿主机 prompt.yaml 路径）
-MCP 配置：TEAM_WORKER_MCP_FILE；插件列表：TEAM_WORKER_PLUGIN_FILE；环境变量配置：TEAM_WORKER_ENV_CONFIG_FILE（宿主机 YAML 路径）
+配置目录：TEAM_WORKER_CONFIG_DIR（默认 docker/magpie-config；含 config.yaml，可选 gitconfig）
+统一配置：TEAM_WORKER_CONFIG_FILE（宿主机 config.yaml 路径；也可单独挂载 TEAM_WORKER_PROVIDERS_FILE 等分文件覆盖对应段）
 容器内 Docker：TEAM_WORKER_DIND=1（需要 privileged，使用独立数据卷）
 代理：通过 TEAM_WORKER_ENV_FILE 传入 MIRROR_HTTP_PROXY 或 HTTP_PROXY、HTTPS_PROXY、NO_PROXY
 构建代理：build 时设置 HTTP_PROXY、HTTPS_PROXY（指向 127.0.0.1 时自动用 --network host）
@@ -76,7 +73,7 @@ case "$action" in
     start)
         project=$(cd -- "${1:-.}" && pwd)
         if docker container inspect "$NAME" >/dev/null 2>&1; then
-            echo "容器 $NAME 已存在。请用 attach/shell，或 stop 后重新 start。" >&2
+            echo "容器 $NAME 已存在。请用 shell，或 stop 后重新 start。" >&2
             exit 1
         fi
         docker image inspect "$IMAGE" >/dev/null 2>&1 || "$ROOT/team-worker.sh" build
@@ -87,38 +84,44 @@ case "$action" in
         if [[ -x $BIN_DIR/team-worker && -x $BIN_DIR/team-workerd && -x $BIN_DIR/team-worker-ops ]]; then
             options+=(--mount "type=bind,source=$(cd -- "$BIN_DIR" && pwd),target=/opt/team-worker/bin,readonly")
         fi
-        providers_file=$(realpath -- "${TEAM_WORKER_PROVIDERS_FILE:-$CONFIG_DIR/providers.yaml}")
-        [[ -f $providers_file ]] || { echo 'providers.yaml 文件不存在。' >&2; exit 1; }
-        options+=(--mount "type=bind,source=$providers_file,target=/etc/team-worker/providers.yaml,readonly")
-        skills_file=$(realpath -- "${TEAM_WORKER_SKILLS_FILE:-$CONFIG_DIR/skills.yaml}")
-        [[ -f $skills_file ]] || { echo 'skills.yaml 文件不存在。' >&2; exit 1; }
-        options+=(--mount "type=bind,source=$skills_file,target=/etc/team-worker/skills.yaml,readonly")
-        prompt_file=$(realpath -- "${TEAM_WORKER_PROMPT_FILE:-$CONFIG_DIR/prompt.yaml}")
-        [[ -f $prompt_file ]] || { echo 'prompt.yaml 文件不存在。' >&2; exit 1; }
-        options+=(--mount "type=bind,source=$prompt_file,target=/etc/team-worker/prompt.yaml,readonly")
-        for config in mcp plugin; do
-            case "$config" in
-                mcp) variable=TEAM_WORKER_MCP_FILE ;;
-                plugin) variable=TEAM_WORKER_PLUGIN_FILE ;;
-            esac
-            config_file=$(realpath -- "${!variable:-$CONFIG_DIR/$config.yaml}")
-            [[ -f $config_file ]] || { echo "$config.yaml 文件不存在。" >&2; exit 1; }
-            options+=(--mount "type=bind,source=$config_file,target=/etc/team-worker/$config.yaml,readonly")
-        done
-        # Optional files: Magpie Library env/secret files and Git config. A
-        # file named by TEAM_WORKER_ENV_CONFIG_FILE must exist.
-        if [[ -n ${TEAM_WORKER_ENV_CONFIG_FILE:-} ]]; then
-            env_config=$(realpath -- "$TEAM_WORKER_ENV_CONFIG_FILE")
-            [[ -f $env_config ]] || { echo 'env.yaml 文件不存在。' >&2; exit 1; }
-            options+=(--mount "type=bind,source=$env_config,target=/etc/team-worker/env.yaml,readonly")
-        elif [[ -f $CONFIG_DIR/env.yaml ]]; then
-            options+=(--mount "type=bind,source=$(realpath -- "$CONFIG_DIR/env.yaml"),target=/etc/team-worker/env.yaml,readonly")
+        has_providers_cfg=false
+        if [[ -n ${TEAM_WORKER_CONFIG_FILE:-} ]]; then
+            config_file=$(realpath -- "$TEAM_WORKER_CONFIG_FILE")
+            [[ -f $config_file ]] || { echo 'config.yaml 文件不存在。' >&2; exit 1; }
+            options+=(--mount "type=bind,source=$config_file,target=/etc/team-worker/config.yaml,readonly")
+            has_providers_cfg=true
+        elif [[ -f $CONFIG_DIR/config.yaml ]]; then
+            options+=(--mount "type=bind,source=$(realpath -- "$CONFIG_DIR/config.yaml"),target=/etc/team-worker/config.yaml,readonly")
+            has_providers_cfg=true
         fi
-        for optional in gitconfig:/etc/gitconfig; do
-            if [[ -f $CONFIG_DIR/${optional%%:*} ]]; then
-                options+=(--mount "type=bind,source=$(realpath -- "$CONFIG_DIR/${optional%%:*}"),target=${optional#*:},readonly")
+        # Backwards-compatible standalone YAML overrides; each explicit TEAM_WORKER_*_FILE
+        # must exist, while files in CONFIG_DIR are mounted if present.
+        for pair in \
+            "providers:TEAM_WORKER_PROVIDERS_FILE" \
+            "skills:TEAM_WORKER_SKILLS_FILE" \
+            "mcp:TEAM_WORKER_MCP_FILE" \
+            "env:TEAM_WORKER_ENV_CONFIG_FILE" \
+            "plugin:TEAM_WORKER_PLUGIN_FILE" \
+            "prompt:TEAM_WORKER_PROMPT_FILE"; do
+            name=${pair%%:*}
+            var=${pair#*:}
+            if [[ -n ${!var:-} ]]; then
+                file=$(realpath -- "${!var}")
+                [[ -f $file ]] || { echo "$name.yaml 文件不存在。" >&2; exit 1; }
+                options+=(--mount "type=bind,source=$file,target=/etc/team-worker/$name.yaml,readonly")
+                if [[ $name == providers ]]; then has_providers_cfg=true; fi
+            elif [[ -f $CONFIG_DIR/$name.yaml ]]; then
+                options+=(--mount "type=bind,source=$(realpath -- "$CONFIG_DIR/$name.yaml"),target=/etc/team-worker/$name.yaml,readonly")
+                if [[ $name == providers ]]; then has_providers_cfg=true; fi
             fi
         done
+        if [[ $has_providers_cfg != true ]]; then
+            echo '未找到 config.yaml 或 providers.yaml。' >&2
+            exit 1
+        fi
+        if [[ -f $CONFIG_DIR/gitconfig ]]; then
+            options+=(--mount "type=bind,source=$(realpath -- "$CONFIG_DIR/gitconfig"),target=/etc/gitconfig,readonly")
+        fi
         init_options=(--init)
         if [[ ${TEAM_WORKER_DIND:-0} == 1 ]]; then
             init_options=(--init=false)
@@ -152,10 +155,6 @@ case "$action" in
         done
         if [[ $ready != true ]]; then docker logs "$NAME"; exit 1; fi
         echo "已启动 ${NAME}；./team-worker.sh web 查看地址，./team-worker.sh shell 里用 team-worker team spawn-team 创建团队。"
-        ;;
-    attach)
-        echo "已不再使用 tmux；请打开 Web 看板（./team-worker.sh web）或运行 team-worker agent screen 查看实时输出。" >&2
-        exit 1
         ;;
     shell) exec docker exec --user node -it "$NAME" bash ;;
     web)

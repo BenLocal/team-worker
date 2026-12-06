@@ -2,15 +2,15 @@
 
 > Docker 镜像里给 Magpie 配置模型供应商、路由分组和各 Agent 默认模型的文件：字段、导入时机、常见做法和注意事项。
 
-`providers.yaml` 告诉容器里的 Magpie：有哪些模型供应商（地址、Key、可用模型）、哪些模型组成一个自动切换的分组，以及 Codex 默认用哪个模型。容器每次启动时，入口脚本执行 `team-worker-ops magpie <文件>` 把它导入 Magpie；成员的请求都经 Magpie 网关转发给这些供应商。
+`config.yaml`（中的 `providers`、`groups`、`codex` 段）或单独的 `providers.yaml` 告诉容器里的 Magpie：有哪些模型供应商（地址、Key、可用模型）、哪些模型组成一个自动切换的分组，以及 Codex 默认用哪个模型。容器每次启动时，入口脚本执行 `team-worker-ops magpie` 把它导入 Magpie；成员的请求都经 Magpie 网关转发给这些供应商。
 
 ## 文件放在哪
 
 | 启动方式 | 位置 |
 | --- | --- |
-| `./docker/team-worker.sh start` | 配置目录里的 `providers.yaml`（默认 `docker/magpie-config/`，`TEAM_WORKER_CONFIG_DIR` 可改），或 `TEAM_WORKER_PROVIDERS_FILE` 指定的宿主机文件 |
-| Compose | 把配置目录只读挂载到 `/etc/team-worker`，容器内读 `/etc/team-worker/providers.yaml` |
-| 容器内 | `TEAM_WORKER_PROVIDERS_FILE`，默认 `/etc/team-worker/providers.yaml` |
+| `./docker/team-worker.sh start` | 配置目录里的 `config.yaml` 或 `providers.yaml`（默认 `docker/magpie-config/`，`TEAM_WORKER_CONFIG_DIR` 可改），或 `TEAM_WORKER_CONFIG_FILE` / `TEAM_WORKER_PROVIDERS_FILE` 指定的宿主机文件 |
+| Compose | 把配置目录只读挂载到 `/etc/team-worker`，容器内优先读 `/etc/team-worker/providers.yaml`，不存在时读 `/etc/team-worker/config.yaml` |
+| 容器内 | `TEAM_WORKER_PROVIDERS_FILE`（默认 `/etc/team-worker/providers.yaml`）或 `TEAM_WORKER_CONFIG_FILE`（默认 `/etc/team-worker/config.yaml`） |
 
 文件里通常有 API Key，放在部署主机的配置目录里，不要提交到仓库；需要从环境变量取 Key 时用 `key_env`（见下文）。
 
@@ -62,7 +62,7 @@ codex:
 | `urls` | 否 | 同一个供应商的其他接口地址，按接口类型写：`{openai: <地址>, anthropic: <地址>}`。不能再写 `api` 那一种，规则同 `url` |
 | `model_api` | 否 | 这个供应商的所有模型实际走哪种接口：`openai`、`anthropic`、`responses`、`gemini`，必须是 `api` 或 `urls` 里有地址的那种。不写时由 Magpie 按调用方自己挑。见下文“指定模型走哪种接口”|
 | `key` / `key_env` | 最多一个 | API Key，或存放 Key 的环境变量名。都不写或 `key: ""` 表示不需要认证 |
-| `key_required` | 否 | `true` 表示这个供应商必须有 Key；Key 为空时 Magpie 先存一个占位值，并让带 keepalive 的 Leader 等 Key 配好再启动（见下文） |
+| `key_required` | 否 | `true` 表示这个供应商预期要有 Key；Key 为空时先写入占位值 `team-worker-unconfigured` 并打印 warning，避免供应商拒绝空配置 |
 | `models` | 是 | 开放给 Agent 的模型列表，至少一个；模型名里不能有逗号 |
 
 `url_env`、`key_env` 引用的环境变量必须在容器里存在（compose 的 `environment:`、env 文件，或入口脚本加载的变量），没有设置就校验失败。
@@ -110,7 +110,7 @@ Magpie 还支持 `drain`、`cheap`、`expiring` 等路由方式，但 `team-work
 改完文件后不必重启容器，在容器里手动执行一次即可生效（以 node 用户执行，否则写出的配置文件属主会变成 root）：
 
 ```bash
-docker exec -u node <容器名> team-worker-ops magpie /etc/team-worker/providers.yaml
+docker exec -u node <容器名> team-worker-ops magpie
 ```
 
 正在运行的 Agent 通常在启动时读取模型设置，改了模型后它们大概要在下次启动或续接时才换过去。
@@ -149,7 +149,7 @@ providers:
 
 `model_api` 写进 Magpie 的 `~/.config/magpie/settings.json`（`modelAPIs`，按 `<供应商>/<模型>` 记），网关每个请求都读，改完重新导入即可生效。用 `magpie usage --csv --last 10m` 的 `endpoint` 列确认，例如 `/v1/messages → /v1/chat/completions`。
 
-**Key 还没配好就启动**：给供应商写 `key_required: true` 并留空 Key。启动时 Magpie 先存一个占位 Key，并写出 `/tmp/team-worker-provider-pending`；带 keepalive 的 Agent 会一直等到这个文件消失才启动。是否等待按文件里的 Key 判断：把真实 Key 写进文件（或设好 `key_env` 指向的环境变量）后重新导入，没有缺 Key 的供应商时这个文件就会被删掉；只在 Magpie 面板里改 Key 不会解除等待。
+**Key 还没配好就先启动**：给供应商写 `key_required: true` 并留空 Key。启动时 `team-worker-ops magpie` 先存一个占位 Key（`team-worker-unconfigured`）并在 stderr 输出 warning，防止部分供应商拒绝空配置；填好真实 Key 后重新执行 `team-worker-ops magpie` 即可覆盖。
 
 ## 注意事项
 

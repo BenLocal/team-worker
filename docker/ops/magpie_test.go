@@ -50,16 +50,13 @@ func providersConfig() map[string]any {
 	}
 }
 
-// setupMagpieHome isolates HOME, XDG_CONFIG_HOME and the pending marker, and
+// setupMagpieHome isolates HOME and XDG_CONFIG_HOME, and
 // writes config as providers.yaml (JSON is valid YAML).
 func setupMagpieHome(t *testing.T, config map[string]any) (home, path string) {
 	t.Helper()
 	home = t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	old := pendingPath
-	pendingPath = filepath.Join(home, "pending")
-	t.Cleanup(func() { pendingPath = old })
 	data, err := json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)
@@ -164,9 +161,6 @@ func TestMagpieRequiredEmptyKeyWaitsAndFilledKeyResumes(t *testing.T) {
 	if err := configureMagpie(path, env, runMagpie); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(pendingPath); string(data) != "relay" {
-		t.Fatalf("pending = %q", data)
-	}
 	if calls := magpieCalls(t, log); !slices.Contains(calls[0], "key=team-worker-unconfigured") {
 		t.Fatalf("first call = %v", calls[0])
 	}
@@ -175,9 +169,6 @@ func TestMagpieRequiredEmptyKeyWaitsAndFilledKeyResumes(t *testing.T) {
 	env["TEST_KEY"] = "filled-key"
 	if err := configureMagpie(path, env, runMagpie); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := os.Stat(pendingPath); !os.IsNotExist(err) {
-		t.Fatal("pending marker still exists")
 	}
 	if calls := magpieCalls(t, log); !slices.Contains(calls[0], "key=filled-key") {
 		t.Fatalf("first call = %v", calls[0])

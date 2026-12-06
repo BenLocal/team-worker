@@ -8,10 +8,10 @@ team-worker、Git、Node.js、Codex、Magpie、Nginx 和 Docker 工具打包在�
 ./docker/team-worker.sh build
 # 项目必须是有至少一次提交的普通 Git 仓库（不是宿主机的 linked worktree）。
 TEAM_WORKER_ENV_FILE=/绝对路径/team-worker.env \
-  ./docker/team-worker.sh start /绝对路径/你的项目 "创建团队，实现登录功能并验证"
+  ./docker/team-worker.sh start /绝对路径/你的项目
 ```
 
-先编辑 `docker/magpie-config/providers.yaml`，或用 `TEAM_WORKER_PROVIDERS_FILE=/path/to/providers.yaml` 指定文件。默认配置通过环境变量 `LLM_API_BASE` 读取 OpenAI 兼容网关地址，所以 env-file 至少要有 `LLM_API_BASE=http://your-gateway:8000/v1`。每次启动都会导入该文件并配置 Codex 的模型；凭据通过环境变量或挂载文件提供，不写进镜像。文件格式错误会让启动失败；而 Magpie 暂时用不了的模型（比如所在 provider 在 Magpie 面板里被停用，或欠费）只在日志里留一条 `warning`，Codex 继续用 Magpie 当前给它的模型，容器照常启动，不会反复重启。
+先编辑 `docker/magpie-config/config.yaml`，或用 `TEAM_WORKER_CONFIG_FILE=/path/to/config.yaml`（也兼容单独的 `TEAM_WORKER_PROVIDERS_FILE=/path/to/providers.yaml`）指定文件。默认配置通过环境变量 `LLM_API_BASE` 读取 OpenAI 兼容网关地址，所以 env-file 至少要有 `LLM_API_BASE=http://your-gateway:8000/v1`。每次启动都会导入该配置并设好 Codex 的模型；凭据通过环境变量或挂载文件提供，不写进镜像。文件格式错误会让启动失败；而 Magpie 暂时用不了的模型（比如所在 provider 在 Magpie 面板里被停用，或欠费）只在日志里留一条 `warning`，Codex 继续用 Magpie 当前给它的模型，容器照常启动，不会反复重启。
 
 ```bash
 ./docker/team-worker.sh shell    # 进入容器，可使用 team-worker / codex / git
@@ -22,13 +22,13 @@ TEAM_WORKER_ENV_FILE=/绝对路径/team-worker.env \
 
 ## 启动流程与任务通知
 
-容器启动时依次：导入 Magpie 配置（providers、插件、技能、MCP、Instructions）→ 第一条 CLI 命令自动拉起 `team-workerd`（看板、HTTP 监听和页头链接都由镜像的环境变量配置，不管哪个进程先拉起，配置都一样）→ 启动 Nginx。容器不再自带默认团队：用 `./docker/team-worker.sh shell` 进入后以 `team-worker team spawn-team`、`team-worker spawn`（或 `launch` 模板）创建团队和成员。
+容器启动时依次：导入 `config.yaml`（或兼容的独立 YAML 文件：providers、插件、技能、MCP、Instructions、env）→ 第一条 CLI 命令自动拉起 `team-workerd`（看板、HTTP 监听和页头链接都由镜像的环境变量配置，不管哪个进程先拉起，配置都一样）→ 启动 Nginx。容器不再自带默认团队：用 `./docker/team-worker.sh shell` 进入后以 `team-worker team spawn-team`、`team-worker spawn`（或 `launch` 模板）创建团队和成员。
 
 team-workerd 启动时续接上次关停时还在运行的 Agent，所有团队都算：没有被 `agent stop` 停下、进程已不在、保存了原生会话，并且记录为运行中或中断退出（容器停止就属于这种）的 Agent 按保存的参数（含 keepalive）`agent resume`，上下文保留；被停下的、keepalive 放弃重试的不续接。入口脚本在技能、MCP、Instructions 就位后才拉起 daemon，再执行 `team-worker agent restore` 等它恢复完；这条命令也可以随时手动执行，已在运行的不会再起一次。
 
 消息由 team-worker 自己送到 Agent 面前，规则和容器外完全一样（见仓库的 [docs/agents.md](../docs/agents.md)）：
 
-- 新消息一到，team-workerd 就在成员这一轮结束、回到「等待中」时，通过 Codex app-server 把它作为新一轮输入发给成员（同一发送人 30 秒节流）。
+- 新消息一到，team-workerd 就在成员这一轮结束、回到「等待中」时，通过 Codex app-server 把它作为新一轮输入发给成员（短时间合并，紧急消息可插队）。
 - team-workerd 每 2 秒检查一次每个团队：出现新的、没有负责人的 pending 任务时，给该团队 Leader 的收件箱发一条消息，停在输入框的 Leader 因此也会收到。
 
 与 ClawTeam 面板不同，team-worker 的看板是只读的，没有 New Task 按钮，也没有 OpenAPI。新增任务在容器内用 CLI：
@@ -49,7 +49,7 @@ team-worker task create <团队> "实现登录功能" -d "说明……"
 ./docker/team-worker.sh restart   # 重启容器，team-workerd 和 Leader 用上新版本
 ```
 
-`bins` 先用 `make web` 构建看板页面（需要宿主机有 Node.js 和 npm），再用宿主机的 Go 编译（`CGO_ENABLED=0`），不依赖容器里的 glibc。只换 `team-worker` CLI 时不重启也立即生效；`team-workerd` 和 `team-worker-ops leader watch` 是长期运行的进程，要重启容器才会换成新版本。重启会结束正在运行的 Agent。
+`bins` 先用 `make web` 构建看板页面（需要宿主机有 Node.js 和 npm），再用宿主机的 Go 编译（`CGO_ENABLED=0`），不依赖容器里的 glibc。只换 `team-worker` CLI 时不重启也立即生效；`team-workerd` 是长期运行的进程，要重启容器才会换成新版本。重启会结束正在运行的 Agent。
 
 macOS 宿主机与 Linux 容器不要共用同一份 `node_modules`。在挂载的 `/workspace/internal/board/web` 中运行 `npm ci` 会把宿主机的原生构建依赖换成 Linux 版本，导致宿主机随后构建时报 `Cannot find native binding`。容器内构建应使用独立工作副本或单独的依赖卷；已经混用时，在宿主机该目录重新运行 `npm ci` 恢复。
 
@@ -68,7 +68,7 @@ Nginx 在同一地址、同一端口下按路径分发：
 
 - `TEAM_WORKER_MAGPIE_SESSION_LOGIN=1`：Nginx 访问 `/magpie/` 前先让 team-workerd 检查看板会话，通过后把 Magpie Web Key 作为 Magpie 的登录 cookie 转发过去；没有会话就跳回看板登录页，单独的 Magpie 链接不再能绕过看板登录。
 
-入口脚本在启动 Nginx 前按这两个开关把 `/etc/nginx/nginx-*-session.conf` 放进 `/tmp/team-worker-nginx/`，改开关后重启容器生效。看板会话 cookie 的路径是 `/`，开启后这些入口共用一次看板登录；旧版本登录留下的、只在 `/team-worker/` 下的会话，打开看板时会自动迁到 `/`（过期时间不变）。没有看板会话时访问 Magpie 会跳到 `/team-worker/?next=/magpie/`，登录后回到 Magpie。用 `./docker/team-worker.sh web` 获取完整地址和带 Key 的看板登录链接；密钥保存在 home 卷，重启不变。Nginx 关闭了访问日志，避免记录链接密钥。看板和 Magpie 页面使用根路径 API，由 `subpath.js` 给页面请求加上各自前缀。
+入口脚本在启动 Nginx 前按这个开关把 `/etc/nginx/nginx-magpie-session.conf` 放进 `/tmp/team-worker-nginx/`，改开关后重启容器生效。看板会话 cookie 的路径是 `/`，开启后入口共用一次看板登录；旧版本登录留下的、只在 `/team-worker/` 下的会话，打开看板时会自动迁到 `/`（过期时间不变）。没有看板会话时访问 Magpie 会跳到 `/team-worker/?next=/magpie/`，登录后回到 Magpie。用 `./docker/team-worker.sh web` 获取完整地址和带 Key 的看板登录链接；密钥保存在 home 卷，重启不变。Nginx 关闭了访问日志，避免记录链接密钥。看板和 Magpie 页面使用根路径 API，由 `subpath.js` 给页面请求加上各自前缀。
 
 默认绑定本机 `127.0.0.1:8080`。用服务器 IP 访问时指定监听地址和对外 URL：
 
@@ -105,7 +105,8 @@ team-workerd 由第一条 CLI 命令自动拉起，日志写到 home 卷里的 `
 | `TEAM_WORKER_MASKING` | 默认在 home 卷首次启动时打开 Magpie 的 Privacy masking（发给模型供应商的密钥、密码、token 换成占位符）；之后在 Magpie 里关掉会保持关闭。设为 `0` 跳过 |
 | `TEAM_WORKER_DESKTOP` | 默认 `1`，启动虚拟桌面供 agent-desktop 操作（见下文《虚拟桌面》）；设为 `0` 不启动 |
 | `TEAM_WORKER_MAGPIE_SESSION_LOGIN` | 默认不启用；设为 `1` 后登录看板即可进入 `/magpie/`，不用再输 Magpie Web Key，没有看板会话时跳到看板登录页 |
-| `TEAM_WORKER_*_FILE` | `PROVIDERS`、`ENV_CONFIG`（`env.yaml`）、`SKILLS`、`PROMPT`、`MCP`、`PLUGIN` 配置文件的容器内路径 |
+| `TEAM_WORKER_CONFIG_FILE` | 统一配置文件的容器内路径，默认 `/etc/team-worker/config.yaml` |
+| `TEAM_WORKER_*_FILE` | 可选的分段配置文件路径：`PROVIDERS`、`ENV_CONFIG`（`env.yaml`）、`SKILLS`、`PROMPT`、`MCP`、`PLUGIN`，设置时或 `/etc/team-worker/<名称>.yaml` 存在时覆盖 `config.yaml` 对应段 |
 | `MIRROR_HTTP_PROXY`、`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` | 代理；`NO_PROXY` 建议包含 `localhost,127.0.0.1,::1` |
 
 `TEAM_WORKER_DATA_DIR` 固定为 home 卷里的 `/home/node/.team-worker`，团队、任务和消息的 SQLite 库在这里，容器重建后保留。
@@ -145,7 +146,7 @@ docker exec --user root team-worker journalctl -u team-worker --no-pager -n 100
 
 ## Magpie 配置目录
 
-`TEAM_WORKER_CONFIG_DIR` 指定一个配置目录（默认 `docker/magpie-config`），`start` 从这里读取 `providers.yaml`、`skills.yaml`、`prompt.yaml`、`mcp.yaml`、`plugin.yaml`；目录里如果还有 `env.yaml`、`gitconfig`，分别挂载到 `/etc/team-worker/env.yaml`、`/etc/gitconfig`。单独的 `TEAM_WORKER_*_FILE` 仍然优先。
+`TEAM_WORKER_CONFIG_DIR` 指定一个配置目录（默认 `docker/magpie-config`），`start` 默认读取其中的 `config.yaml`，如果目录里还有独立的 `providers.yaml`、`skills.yaml`、`prompt.yaml`、`mcp.yaml`、`plugin.yaml`、`env.yaml`、`gitconfig` 也会一并挂载；单独的 `TEAM_WORKER_CONFIG_FILE` 与 `TEAM_WORKER_*_FILE` 仍然优先。
 
 带凭据的真实部署配置（例如从服务器拷来的一份）放在 `docker/magpie-config.local/`：这个目录和所有 `*.env` 文件都在 `.gitignore` 里，不会被提交。
 
@@ -155,7 +156,7 @@ TEAM_WORKER_CONFIG_DIR=docker/magpie-config.local \
   ./docker/team-worker.sh start /项目目录
 ```
 
-`magpie-config/` 存放 `providers.yaml`、`skills.yaml`、`prompt.yaml`、`mcp.yaml`、`plugin.yaml` 和 `env.yaml`，格式与 ClawTeam-Docker 相同，每个文件里有注释示例。启动脚本默认挂载本目录下的文件，也可用 `TEAM_WORKER_PROVIDERS_FILE`、`TEAM_WORKER_SKILLS_FILE`、`TEAM_WORKER_PROMPT_FILE`、`TEAM_WORKER_MCP_FILE`、`TEAM_WORKER_PLUGIN_FILE`、`TEAM_WORKER_ENV_CONFIG_FILE` 指定宿主机文件。使用 Compose 时把整个目录只读挂载到 `/etc/team-worker`：
+默认配置收敛在 `magpie-config/config.yaml`（也兼容按原来 6 个独立 YAML 文件拆开存放，独立文件优先于 `config.yaml` 里的对应段）。使用 Compose 时把整个目录只读挂载到 `/etc/team-worker`：
 
 ```yaml
 services:
@@ -174,14 +175,16 @@ volumes:
   team-worker-home:
 ```
 
-- **providers.yaml**：按 ID 创建或更新 provider 和路由组，`codex.model` 选默认模型；`key` / `key_env`、`url` / `url_env` 各选一个，需要凭据的供应商设 `key_required: true`，Key 为空时 Leader 等待配置。`stays: "off"` 要加引号。字段、路由方式和常见做法见 [providers.yaml 使用说明](../docs/providers.md)。
-- **skills.yaml**：启动时通过 Magpie Library 安装来源中的新技能并同步；已有同名技能保留。默认包含 `/opt/agent-desktop/skills`（虚拟桌面）和 `/opt/team-worker/skills`（仓库自带的 `architect`、`arena`、`benchmark-checklist`、`blast-radius`、`correct`、`figure-it-out`、`how`、`reframe`、`statechart`、`teach`、`why`）；自定义 `skills.yaml` 时保留这两项即可让所有成员自动发现它们。DinD 模式下 `team-worker-skills-update.timer` 每小时更新 Git 来源的技能；非 systemd 模式可手动运行 `docker exec --user node team-worker team-worker-ops skills --update`。
-- **prompt.yaml**：导入 Magpie Instructions，只更新文件中写明的字段。
-- **env.yaml**：通过 Magpie Library 写入环境变量（对 Codex 自动写入 `~/.codex/config.toml` 的 `[shell_environment_policy.set]`），并可选地将 `files` 中声明的凭据文件以 `0600` 权限原子落盘（如 `git-credentials`、`~/.m2/settings.xml`）。
-- **mcp.yaml**：按名称创建或更新 MCP 服务，`install` 可声明安装和检查命令（参数列表，不经 Shell）。默认已启用内置的 `magpie-memory`（`http://127.0.0.1:3425/mcp/magpie/memory`）给 Codex。
-- **plugin.yaml**：预装 Magpie 插件；单个插件安装失败只记警告，下次启动重试。
+`config.yaml` 各顶层配置段（或对应独立文件）：
 
-任一配置格式错误、技能或 MCP 导入失败时，启动中止，Leader 不运行，用 `docker logs` 查看原因。Agent 的协作规则在 spawn 时随第一条提示词给出（Leader 和 Worker 各一套），镜像不再附带 team-worker skill；旧镜像留在 home 卷里的 skill 链接会在启动时清理。
+- **providers / groups / codex**（或 `providers.yaml`）：按 ID 创建或更新 provider 和路由组，`codex.model` 选默认模型；`key` / `key_env`、`url` / `url_env` 各选一个，需要凭据的供应商设 `key_required: true`（Key 为空时用占位值写入并输出 warning，补齐后重新导入即可）。`stays: "off"` 要加引号。字段、路由方式和常见做法见 [providers.yaml 使用说明](../docs/providers.md)。
+- **skills**（或 `skills.yaml`）：启动时通过 Magpie Library 安装来源中的新技能并同步；已有同名技能保留。默认包含 `/opt/agent-desktop/skills`（虚拟桌面）和 `/opt/team-worker/skills`（仓库自带的 `architect`、`arena`、`benchmark-checklist`、`blast-radius`、`correct`、`figure-it-out`、`how`、`reframe`、`statechart`、`teach`、`why`）；自定义时保留这两项即可让所有成员自动发现它们。DinD 模式下 `team-worker-skills-update.timer` 每小时更新 Git 来源的技能；非 systemd 模式可手动运行 `docker exec --user node team-worker team-worker-ops skills --update`。
+- **instructions**（或 `prompt.yaml`）：导入 Magpie Instructions，只更新文件中写明的字段。
+- **env**（或 `env.yaml`）：通过 Magpie Library 写入环境变量（对 Codex 自动写入 `~/.codex/config.toml` 的 `[shell_environment_policy.set]`），并可选地将 `files` 中声明的凭据文件以 `0600` 权限原子落盘（如 `git-credentials`、`~/.m2/settings.xml`）。
+- **mcp**（或 `mcp.yaml`）：按名称创建或更新 MCP 服务，`install` 可声明安装和检查命令（参数列表，不经 Shell）。默认已启用内置的 `magpie-memory`（`http://127.0.0.1:3425/mcp/magpie/memory`）给 Codex。
+- **plugins**（或 `plugin.yaml`）：预装 Magpie 插件；单个插件安装失败只记警告，下次启动重试。
+
+任一配置格式错误、技能或 MCP 导入失败时，启动中止，daemon 不启动，用 `docker logs` 查看原因。Agent 的协作规则在 spawn 时随第一条提示词给出（Leader 和 Worker 各一套），镜像不再附带 team-worker skill；旧镜像留在 home 卷里的 skill 链接会在启动时清理。
 
 ## team-worker-ops
 
@@ -190,9 +193,9 @@ volumes:
 | 子命令 | 作用 |
 | --- | --- |
 | `proxy` | 把代理写入 `~/.docker/config.json`，保留 registry 登录 |
-| `magpie FILE` | 导入 providers.yaml 并配置 Codex 模型与 effort |
-| `env FILE` | 导入 `env.yaml` 到 Magpie Library 环境变量，并写出可选的 0600 凭据文件 |
-| `plugins FILE` / `skills [--update] [FILE]` / `mcp FILE` / `prompt FILE` | 导入插件、技能、MCP、Instructions |
+| `magpie [FILE]` | 从 `config.yaml` 或 `providers.yaml` 导入供应商并配置 Codex 模型与 effort |
+| `apply` | 校验并一次性应用 `config.yaml`（及覆盖分文件）里的 plugins、隐私脱敏、env、skills、MCP、instructions（共用一次 Magpie 会话） |
+| `env FILE` / `plugins FILE` / `skills [--update] [FILE]` / `mcp FILE` / `prompt FILE` / `masking` | 单独执行某一项配置 |
 | `systemd prepare\|agent\|magpie` | DinD 模式下把运行配置交给 systemd，并启动对应服务 |
 
 开发与测试：
@@ -261,4 +264,4 @@ HTTP_PROXY=http://127.0.0.1:7897 HTTPS_PROXY=http://127.0.0.1:7897 \
 - 看板只读，没有 New Task 与 `/clawteam/openapi/`，`CLAWTEAM_BOARD_API_KEY` 不再使用。
 - 环境变量前缀从 `CLAWTEAM_` 改为 `TEAM_WORKER_`，配置挂载点从 `/etc/clawteam` 改为 `/etc/team-worker`，面板路径从 `/clawteam/` 改为 `/team-worker/`。
 - 启动配置脚本由 Python 改为 Go 程序 `team-worker-ops`，镜像不再需要 PyYAML。
-- 未移植：Vikunja 桥接、容器级集成测试（`smoke.py`、`dind_smoke.py`）和 GitHub 镜像发布工作流。
+- 未移植：Vikunja 桥接、容器级集成测试（`smoke.py`、`dind_smoke.py`）。

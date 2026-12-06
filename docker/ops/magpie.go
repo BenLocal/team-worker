@@ -37,16 +37,30 @@ var modelAPINames = map[string]string{
 	"gemini":    "gemini",
 }
 
-// pendingPath marks providers waiting for an API key; the leader supervisor waits on it.
-var pendingPath = "/tmp/team-worker-provider-pending"
-
 func magpieCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "magpie PROVIDERS_FILE",
-		Short: "Apply providers.yaml to Magpie",
-		Args:  cobra.ExactArgs(1),
+		Use:   "magpie [FILE]",
+		Short: "Apply providers.yaml or unified config.yaml to Magpie",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			err := configureMagpie(args[0], environMap(), runMagpie)
+			var err error
+			if len(args) == 1 {
+				if isUnifiedConfigPath(args[0]) {
+					var raw map[string]any
+					raw, err = loadUnifiedConfig(args[0])
+					if err == nil {
+						err = configureMagpieRaw(extractProviderSection(raw), environMap(), runMagpie)
+					}
+				} else {
+					err = configureMagpie(args[0], environMap(), runMagpie)
+				}
+			} else {
+				var raw any
+				raw, err = resolveProvidersRaw()
+				if err == nil {
+					err = configureMagpieRaw(raw, environMap(), runMagpie)
+				}
+			}
 			if errors.Is(err, errYAML) {
 				// YAML parse errors quote their input, which may contain a provider key.
 				return exitError{code: 1, msg: "Magpie setup failed; check the format, models and credential environment variables in providers.yaml."}
@@ -269,13 +283,19 @@ func isList(v any) bool {
 	return ok
 }
 
-// configureMagpie applies providers, groups and Codex's model through the
-// magpie CLI.
+// configureMagpie loads path and applies providers, groups and Codex's model
+// through the magpie CLI.
 func configureMagpie(path string, env map[string]string, magpie func(...string) error) error {
 	raw, err := loadYAML(path)
 	if err != nil {
 		return err
 	}
+	return configureMagpieRaw(raw, env, magpie)
+}
+
+// configureMagpieRaw applies an already-decoded providers configuration through
+// the magpie CLI.
+func configureMagpieRaw(raw any, env map[string]string, magpie func(...string) error) error {
 	c, err := validateProviders(raw, env)
 	if err != nil {
 		return err
@@ -285,7 +305,6 @@ func configureMagpie(path string, env map[string]string, magpie func(...string) 
 		return err
 	}
 	existing := agentIDs(saved["providers"], "id")
-	var pending []string
 	for _, entry := range c.providers {
 		id := entry["id"].(string)
 		var u string
@@ -301,10 +320,9 @@ func configureMagpie(path string, env map[string]string, magpie func(...string) 
 			key, _ = stringOr(entry, "key", "")
 		}
 		if required, _ := entry["key_required"].(bool); required && strings.TrimSpace(key) == "" {
-			pending = append(pending, id)
 			// Some vendors refuse an empty key even when only saving config.
-			// The leader never uses this placeholder: its supervisor waits.
 			key = "team-worker-unconfigured"
+			fmt.Fprintf(os.Stderr, "warning: provider %s has key_required=true with an empty key; using placeholder\n", id)
 		}
 		api, _ := stringOr(entry, "api", "openai")
 		options := []string{
@@ -356,14 +374,6 @@ func configureMagpie(path string, env map[string]string, magpie func(...string) 
 				}
 			}
 		}
-	}
-	if len(pending) > 0 {
-		if err := os.WriteFile(pendingPath, []byte(strings.Join(pending, ", ")), 0o644); err != nil {
-			return err
-		}
-		fmt.Fprintln(os.Stderr, "waiting for API keys: "+strings.Join(pending, ", "))
-	} else if err := os.Remove(pendingPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
 	}
 	return nil
 }

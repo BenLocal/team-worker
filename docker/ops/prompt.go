@@ -31,7 +31,11 @@ func readInstructions(path string) (map[string]any, error) {
 	if !ok || !keysExactly(config, "instructions") {
 		return nil, errors.New("prompt.yaml must contain only an instructions object")
 	}
-	instructions, ok := asMap(config["instructions"])
+	return parseInstructions(config["instructions"])
+}
+
+func parseInstructions(v any) (map[string]any, error) {
+	instructions, ok := asMap(v)
 	if !ok {
 		return nil, errors.New("instructions must be an object")
 	}
@@ -64,14 +68,17 @@ func readInstructions(path string) (map[string]any, error) {
 
 func configurePrompt(base, path string, out io.Writer) error {
 	instructions, err := readInstructions(path)
-	if err != nil || len(instructions) == 0 {
-		return err
-	}
-	key, err := magpieWebKey()
 	if err != nil {
 		return err
 	}
-	lib, err := newLibrary(base, key)
+	return configureInstructions(func() (*Library, error) { return openLibrary(base) }, instructions, out)
+}
+
+func configureInstructions(getLib func() (*Library, error), instructions map[string]any, out io.Writer) error {
+	if len(instructions) == 0 {
+		return nil
+	}
+	lib, err := getLib()
 	if err != nil {
 		return err
 	}

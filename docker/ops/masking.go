@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -35,17 +36,17 @@ func maskingMarker() string {
 }
 
 func enableMasking(base string) error {
+	return enableMaskingWithLib(func() (*Library, error) { return openLibrary(base) }, os.Stdout)
+}
+
+func enableMaskingWithLib(getLib func() (*Library, error), out io.Writer) error {
 	marker := maskingMarker()
 	if _, err := os.Stat(marker); err == nil {
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	key, err := magpieWebKey()
-	if err != nil {
-		return err
-	}
-	lib, err := newLibrary(base, key)
+	lib, err := getLib()
 	if err != nil {
 		return err
 	}
@@ -64,7 +65,7 @@ func enableMasking(base string) error {
 		if saved["redact"] != true {
 			return errors.New("Magpie did not keep privacy masking on")
 		}
-		fmt.Println("masking: turned on Magpie privacy masking")
+		fmt.Fprintln(out, "masking: turned on Magpie privacy masking")
 	}
 	return writeAtomic(marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600)
 }

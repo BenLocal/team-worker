@@ -39,6 +39,10 @@ func readMCPServers(path string) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseMCPServers(v)
+}
+
+func parseMCPServers(v any) ([]map[string]any, error) {
 	config, ok := asMap(v)
 	if !ok || !keysExactly(config, "servers") {
 		return nil, errors.New("mcp.yaml must contain only a servers list")
@@ -212,14 +216,17 @@ func installMCPServer(server map[string]any, out io.Writer) error {
 
 func configureMCP(base, path string, out io.Writer) error {
 	servers, err := readMCPServers(path)
-	if err != nil || len(servers) == 0 {
-		return err
-	}
-	key, err := magpieWebKey()
 	if err != nil {
 		return err
 	}
-	lib, err := newLibrary(base, key)
+	return configureMCPServers(func() (*Library, error) { return openLibrary(base) }, servers, out)
+}
+
+func configureMCPServers(getLib func() (*Library, error), servers []map[string]any, out io.Writer) error {
+	if len(servers) == 0 {
+		return nil
+	}
+	lib, err := getLib()
 	if err != nil {
 		return err
 	}

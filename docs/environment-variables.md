@@ -18,7 +18,6 @@
 | `TEAM_WORKER_USER` | 多用户场景下的用户名，收件箱按 `<user>_<name>` 区分；显式空值选择无用户前缀的身份 | 配置文件的 `user` |
 | `TEAM_WORKER_WORKSPACE` | daemon 的工作区模式：`auto`、`always` 或 `never`，决定 spawn 是否为 Agent 建 git worktree（见 [workspaces.md](workspaces.md)） | 配置文件的 `workspace`，否则 `auto` |
 | `TEAM_WORKER_DEFAULT_PROFILE` | spawn 未指定 `--profile` 时使用的运行配置（见 [profiles.md](profiles.md)） | 配置文件的 `default_profile` |
-| `TEAM_WORKER_START_BLOCKED_FILE` | 带 keepalive 的 Agent 等该文件被删除后才启动子进程；Docker 用它等待 provider Key 配置好，daemon 开机续接的 Agent 也一样等 | 不设；Docker 入口脚本在拉起 daemon 前设为 `/tmp/team-worker-provider-pending` |
 
 ## daemon（team-workerd）
 
@@ -104,12 +103,13 @@ team-worker 读取 Agent CLI 的会话和用量文件时，按这些变量找目
 
 | 变量 | 文件 | 默认值 |
 |---|---|---|
-| `TEAM_WORKER_PROVIDERS_FILE` | Magpie 模型供应商（格式见 [providers.md](providers.md)） | `/etc/team-worker/providers.yaml` |
-| `TEAM_WORKER_SKILLS_FILE` | 要安装的 skill | `/etc/team-worker/skills.yaml` |
-| `TEAM_WORKER_MCP_FILE` | MCP 服务器 | `/etc/team-worker/mcp.yaml` |
-| `TEAM_WORKER_PROMPT_FILE` | 团队提示词 | `/etc/team-worker/prompt.yaml` |
-| `TEAM_WORKER_PLUGIN_FILE` | Magpie 插件 | `/etc/team-worker/plugin.yaml` |
-| `TEAM_WORKER_ENV_CONFIG_FILE` | 经 Magpie Library 注入成员的环境变量和 0600 凭据文件 | `/etc/team-worker/env.yaml` |
+| `TEAM_WORKER_CONFIG_FILE` | 统一配置文件（覆盖全部段） | `/etc/team-worker/config.yaml` |
+| `TEAM_WORKER_PROVIDERS_FILE` | Magpie 模型供应商（可选，覆盖 `config.yaml` 对应段；格式见 [providers.md](providers.md)） | `/etc/team-worker/providers.yaml` |
+| `TEAM_WORKER_SKILLS_FILE` | 要安装的 skill（可选，覆盖 `config.yaml` 对应段） | `/etc/team-worker/skills.yaml` |
+| `TEAM_WORKER_MCP_FILE` | MCP 服务器（可选，覆盖 `config.yaml` 对应段） | `/etc/team-worker/mcp.yaml` |
+| `TEAM_WORKER_PROMPT_FILE` | 团队提示词（可选，覆盖 `config.yaml` 对应段） | `/etc/team-worker/prompt.yaml` |
+| `TEAM_WORKER_PLUGIN_FILE` | Magpie 插件（可选，覆盖 `config.yaml` 对应段） | `/etc/team-worker/plugin.yaml` |
+| `TEAM_WORKER_ENV_CONFIG_FILE` | 经 Magpie Library 注入成员的环境变量和 0600 凭据文件（可选，覆盖 `config.yaml` 对应段） | `/etc/team-worker/env.yaml` |
 
 ### Web 地址与代理
 
@@ -151,8 +151,8 @@ Dockerfile 用 ENV 设好、一般不需要改的变量：
 | `TEAM_WORKER_WEB_BIND` | 发布端口绑定的宿主机地址 | `127.0.0.1` |
 | `TEAM_WORKER_WEB_PORT` | 发布到宿主机的端口 | `8080` |
 | `TEAM_WORKER_BIN_DIR` | 二进制目录：`build` 的产物位置；`start` 时目录里有 `team-worker` 就只读挂载并优先使用 | 仓库的 `bin/docker` |
-| `TEAM_WORKER_CONFIG_DIR` | 配置目录，从中挂载 `providers.yaml`、`skills.yaml`、`prompt.yaml`、`mcp.yaml`、`plugin.yaml`，以及可选的 `env.yaml`、`gitconfig` | `docker/magpie-config` |
-| `TEAM_WORKER_PROVIDERS_FILE`、`TEAM_WORKER_SKILLS_FILE`、`TEAM_WORKER_PROMPT_FILE` 等 | 宿主机上的单个配置文件，优先于配置目录里的同名文件 | 配置目录里的文件 |
+| `TEAM_WORKER_CONFIG_DIR` | 配置目录，默认挂载 `config.yaml`，若存在兼容的分段 YAML（`providers.yaml` 等）和 `gitconfig` 也一并挂载 | `docker/magpie-config` |
+| `TEAM_WORKER_CONFIG_FILE`、`TEAM_WORKER_PROVIDERS_FILE`、`TEAM_WORKER_SKILLS_FILE` 等 | 宿主机上的单个配置文件，优先于配置目录里的同名文件 | 配置目录里的文件 |
 
 `start` 会把宿主机上已设置的以下变量原样传进容器：`TEAM_WORKER_WEB_URL`、`TEAM_WORKER_API_KEY`、`TEAM_WORKER_HTTP_ADDR`、`TEAM_WORKER_MAGPIE_SESSION_LOGIN`、`TEAM_WORKER_DESKTOP` 和各代理变量。`TEAM_WORKER_DIND=1` 时以 privileged、systemd 模式启动。
 
