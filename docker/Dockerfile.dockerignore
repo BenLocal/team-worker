@@ -4,6 +4,7 @@
 !docker/*.js
 !docker/nginx.conf
 !docker/nginx-proxy.conf
-!docker/nginx-*-session.conf
+!docker/nginx-magpie-session.conf
 !docker/magpie-config/
 !docker/systemd/
+!skills/
