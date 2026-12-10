@@ -174,6 +174,60 @@ func TestDeliverWaitsForLiveAppServer(t *testing.T) {
 	}
 }
 
+func TestCheckpointWakesWaitingAgentOnce(t *testing.T) {
+	d, st, sink, now := newDeliverFixture(t)
+	st.Now = func() time.Time { return *now }
+	ctx := context.Background()
+	setActivity(t, st, "alice", model.ActivityWaiting)
+	task := startTask(t, st, "alice")
+	dueAt := now.Add(time.Minute)
+	input := store.CreateCheckpointInput{
+		Key: "sample", TaskID: task.ID, Caller: "alice", DueAt: dueAt,
+		AckTimeoutSeconds: 60, ResultDueAt: dueAt.Add(5 * time.Minute), EscalateAfterSeconds: 60,
+		Action: "Read sample", ExpectedEvidence: "Sample log",
+	}
+	cp, err := st.CreateCheckpoint(ctx, "demo", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.Key = "canceled-sample"
+	canceled, err := st.CreateCheckpoint(ctx, "demo", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateCheckpoint(ctx, "demo", canceled.ID, store.CheckpointUpdateInput{
+		Action: "cancel", Caller: "alice", Reason: "Sample no longer needed",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	progress := model.TaskProgress{
+		Key: "wait", State: "waiting", Summary: "Baseline saved", Reason: "Scheduled observation",
+		WaitScope: "Next observation", IndependentWork: "Baseline checks complete", NextAction: "Read sample", CheckpointID: cp.ID,
+	}
+	if _, err := st.UpdateTask(ctx, "demo", task.ID, store.UpdateTaskInput{Progress: &progress, Caller: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	var state deliveryState
+	*now = dueAt.Add(-time.Second)
+	if err := st.AdvanceCheckpoints(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d.deliver(ctx, alice(t, st), &state)
+	if got := sink.sent(); len(got) != 0 {
+		t.Fatalf("waiting agent was woken before the checkpoint: %q", got)
+	}
+	*now = dueAt
+	for range 2 {
+		if err := st.AdvanceCheckpoints(ctx); err != nil {
+			t.Fatal(err)
+		}
+		d.deliver(ctx, alice(t, st), &state)
+	}
+	if got := sink.sent(); len(got) != 1 || !strings.Contains(got[0], cp.ID) || strings.Contains(got[0], canceled.ID) {
+		t.Fatalf("want one wake-up for checkpoint %s, got %q", cp.ID, got)
+	}
+}
+
 func TestDeliverWatchesEachAgentAndSendsOnArrival(t *testing.T) {
 	d, st, sink, _ := newDeliverFixture(t)
 	d.CoalesceWindow = 20 * time.Millisecond

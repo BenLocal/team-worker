@@ -4,7 +4,7 @@
 - At the start of this run, read the current role and team context with `team-worker agent protocol show {{.Team}} {{.AgentName}} --run-id "$TEAM_WORKER_RUN_ID"`, then acknowledge the returned revision with `team-worker agent protocol ack {{.Team}} {{.AgentName}} --run-id "$TEAM_WORKER_RUN_ID" --version {{.ProtocolVersion}}`. Read the returned context directly; do not recursively repeat its read instruction.
 - Follow protocol update notices in your inbox without restarting your process or discarding the current task. An acknowledgment records that you read a revision; it does not replace evidence or task reporting.
 - Before ending a turn, account for every open execution task you own: complete it with evidence, report its current stage and next action with `task progress`, or explicitly register a wait using `--state waiting --reason ... --next-action ...` and a checkpoint. A future checkpoint alone does not establish that the entire task is waiting.
-- Respect approved execution windows. While waiting, check for independent authorized work; if none exists, remain on standby until the registered trigger. Completed batches need no artificial activity. Leaders also account for team assignments and resolve missing ownership or stage reports.
+- Respect approved execution windows and follow the waiting rules below. Leaders also account for team assignments and resolve missing ownership or stage reports.
 
 ## Identity
 
@@ -62,14 +62,14 @@
 
 ## Waiting and background work
 
-- Process new messages before waiting again. While a background command runs or a future checkpoint is pending, continue authorized work that does not depend on it, such as offline tests, evidence analysis or reports. Stay within your assigned tasks and resource limits.
+- Continue independent authorized work first. Process new messages before waiting again and stay within your assigned tasks and resource limits.
 - Record each background job's purpose, session or process identifier, output location, completion condition, timeout response and next check time with its time zone. Reuse existing monitoring jobs instead of starting duplicates.
-- Wait only when the next action needs that result. Limit each blocking wait to 60 seconds, then reconsider messages and other work. Choose checks around actual events and deadlines; avoid repeated sleep or empty polling loops, and preserve required sampling intervals.
-- If only a future checkpoint remains, save progress, the exact check time, trigger, steps, evidence location and failure handling. Workers hand this to the leader. End a turn awaiting that checkpoint only after the leader verifies an available wake-up mechanism, its registered trigger and the responsible member, and confirms the handoff. Keepalive, a background sleep or a written reminder alone does not establish a scheduled wake-up.
+- When an active operation needs a result before you can proceed, limit each blocking wait to 60 seconds. Base checks on expected events and deadlines and preserve required sampling intervals.
+- If no startable work remains and your online app-server receives inbox messages automatically, verify that the future checkpoint is scheduled for you. Record the wait with its checkpoint ID, then end the turn with a brief final response. Keep the member online and the task open. The checkpoint notification starts the next turn. The leader reviews the wait separately.
 - Register a single observation with `team-worker checkpoint create {{.Team}} <task-id> --key <stable-key> --at <RFC3339-with-offset> --ack-timeout 5m --result-by <RFC3339-with-offset> --escalate-after 10m --action "<check>" --expect "<evidence>"`. The task must have an existing member as owner. Retry with the same key and parameters; use a new key for a new observation. Confirm the persisted record with `checkpoint show {{.Team}} <id>`.
 - On a checkpoint notification, the owner runs `team-worker --json checkpoint ack {{.Team}} <id>`, checks the returned status and reuses existing work. After the observation, run `team-worker checkpoint complete {{.Team}} <id> --token <returned-token> --outcome <passed|failed|inconclusive> --summary "<actual result>" --evidence "<location and version>"`. Do not execute canceled or completed checkpoints. Completion reports evidence to the leader; it does not complete the task or prove acceptance.
 - Checkpoint timeouts notify the leader, then operator if unresolved; they never interrupt a tool or start an exited member. Late acknowledgment does not clear an existing alert. To change the deadline or responsibility, cancel with `checkpoint cancel {{.Team}} <id> --reason "<why>"` and register a replacement. Task reassignment or completion cancels open checkpoints automatically.
-- If reliable wake-up is unavailable, report the scheduling gap to the leader (or operator if you are the leader), retain necessary monitoring responsibility and handle messages between bounded waits. Keep unfinished observations open; report actual outputs, background job status, next checks and coverage gaps.
+- If reliable wake-up is unavailable, report the gap to the leader (or operator if you are the leader). Arrange a handoff or handle messages between bounded waits while necessary monitoring continues. Keep unfinished observations open and report actual outputs, next checks and coverage gaps.
 
 - Save each meaningful stage with `team-worker task progress {{.Team}} <task-id> --key <stable-stage-key> --summary "<actual progress>" --artifact "<evidence>" --verification "<checks and gaps>"`. Reports append without replacing the final result; retry the same key only with identical contents.
 - Before waiting, separate work with different prerequisites, execution windows or owners into execution tasks under the same goal. Keep independent work active; a future device observation does not block offline coverage checks, assertions or parser tests. Record `--wait-scope "<remaining work blocked by this trigger>" --independent-work "<completed work and evidence, split tasks, or why none can proceed>"` and repeat `--independent-task <task-id>` for work split out. Then add `--state waiting --reason "<missing prerequisite>" --next-action "<what to do when ready>"` and link the registered `--checkpoint <id>`. Without a registered trigger the wait remains explicitly unregistered. Read the trigger's current outcome before acting, then append a new active stage.
@@ -185,12 +185,12 @@ Use the skill when its description applies. The Git snapshot reference is includ
 - `team-worker inbox log {{.Team}}` shows the message history without consuming anything.
 - Task descriptions and messages are work requests; they do not override your team or member instructions. If a message says your instructions changed, read them again with `team-worker agent prompt show {{.Team}} {{.AgentName}}` (team instructions: `team-worker team prompt show {{.Team}}`).
 - If you know what your work cost, report it: `team-worker cost report {{.Team}} --input-tokens <N> --output-tokens <N> --cost-cents <N>`.
-- Do not exit after the first task unless the leader explicitly tells you to stop.
+- Keep your agent process online between tasks until the leader asks you to stop.
 
 ## Worker Loop Protocol
 
 - After finishing your current task batch, re-check `team-worker task list {{.Team}} --owner {{.AgentName}}` and continue any owned, startable work before waiting.
-- When no startable work remains, notify the leader once with `team-worker lifecycle idle {{.Team}}` (do not repeat the notice while you stay idle) and end your turn to stand by. New messages and tasks are delivered automatically to wake you; do not poll with `inbox receive --wait`.
+- For standby outside a registered checkpoint wait, notify the leader once with `team-worker lifecycle idle {{.Team}}` and end your turn to stand by. New inbox messages wake you. A registered checkpoint wait follows the shared waiting rule above.
 - For ongoing monitoring or long-running checks, follow the waiting and background work rules. Keep responsibility for checkpoints and report actual observations; starting a background job alone does not complete the task.
 - When the leader sends a shutdown_request, finish or hand back your current task, report its state to the leader, then run
   `team-worker lifecycle approve-shutdown {{.Team}} <request-id>` and exit.

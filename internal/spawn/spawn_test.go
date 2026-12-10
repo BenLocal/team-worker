@@ -117,6 +117,25 @@ func TestBuildPromptPicksProtocolByRole(t *testing.T) {
 	}
 }
 
+func TestBuildPromptEndsTurnForRegisteredCheckpoint(t *testing.T) {
+	for _, name := range []string{"alice", "lead"} {
+		p := BuildPrompt(PromptParams{AgentName: name, Team: "demo", Leader: "lead"})
+		for _, rule := range []string{
+			"Continue independent authorized work first.",
+			"Record the wait with its checkpoint ID, then end the turn",
+			"The checkpoint notification starts the next turn.",
+			"The leader reviews the wait separately.",
+		} {
+			if !strings.Contains(p, rule) {
+				t.Errorf("%s prompt is missing %q", name, rule)
+			}
+		}
+		if strings.Contains(p, "only after the leader verifies") {
+			t.Errorf("%s prompt makes a registered wait hold the turn open for leader review", name)
+		}
+	}
+}
+
 func TestBuildPromptAddsPlanApprovalOnlyWhenRequired(t *testing.T) {
 	base := PromptParams{AgentName: "alice", Team: "demo", Leader: "lead"}
 	if p := BuildPrompt(base); strings.Contains(p, "## Plan approval") {
