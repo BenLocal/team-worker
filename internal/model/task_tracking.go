@@ -8,11 +8,28 @@ import (
 
 // TaskTracking keeps execution history separate from the final result.
 type TaskTracking struct {
+	Acceptance   *TaskAcceptance `json:"acceptance,omitempty"`
 	WaitReview   *TaskWaitReview `json:"waitReview,omitempty"`
 	Kind         string          `json:"kind,omitempty"`
 	ParentID     string          `json:"parentId,omitempty"`
 	SupersededBy string          `json:"supersededBy,omitempty"`
 	Progress     []TaskProgress  `json:"progress,omitempty"`
+}
+
+type TaskAcceptance struct {
+	Reviewer string                `json:"reviewer"`
+	Outcome  string                `json:"outcome"`
+	OpenedAt string                `json:"openedAt"`
+	Checks   []TaskAcceptanceCheck `json:"checks"`
+}
+
+type TaskAcceptanceCheck struct {
+	Name       string `json:"name"`
+	Outcome    string `json:"outcome"`
+	Evidence   string `json:"evidence,omitempty"`
+	NextAt     string `json:"nextAt,omitempty"`
+	ReportedBy string `json:"reportedBy,omitempty"`
+	ReportedAt string `json:"reportedAt,omitempty"`
 }
 
 type TaskProgress struct {

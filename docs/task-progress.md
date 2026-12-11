@@ -17,6 +17,31 @@ team-worker --json task list demo
 
 阶段内容写在任务中；需要成员协作或 Leader 决策时，仍按既有流程发送消息。
 
+## 业务验收
+
+由 Leader 或 operator 为需要验收的任务指定独立验收人和必验项。验收人可用团队成员名、完整收件箱名或 `operator`。
+
+```bash
+team-worker task acceptance set demo <task-id> --reviewer reviewer \
+  --require "有语音时页面实时出字幕" --require "字幕与录像语音偏差不超过 2 秒"
+```
+
+验收人使用必验项原文回报结果。通过和失败都需要证据。待验项可记录未覆盖原因和下一次检查时间。
+
+```bash
+team-worker task acceptance report demo <task-id> \
+  --check "有语音时页面实时出字幕" --outcome pending \
+  --evidence "已确认本轮为离线模式，缺实时录制窗口" \
+  --next-at 2026-12-01T14:30:00+08:00
+team-worker task get demo <task-id>
+```
+
+全部必验项有证据并通过时，验收为 `passed`。任一必验项失败时为 `failed`。其余情况为 `pending`。看板首页显示未通过验收的任务、等待时长、验收人和下一检查时间。任务卡片及 Results 页保留验收详情。
+
+任务状态、任务依赖和业务验收各自更新。已经标记 `completed` 的任务仍可补验。自动化可以用 `task get --json` 读取 `acceptance.outcome` 作为业务放行条件。`--next-at` 记录计划时间，需提醒时可在对应的未完成任务上登记 [检查点](checkpoints.md)。
+
+持续多轮的业务验收可直接登记在长期目标上，轮次交接后沿用同一份必验清单。
+
 ## 说明正在等待什么
 
 先登记已有机制中的检查点，再引用其 ID：

@@ -416,6 +416,7 @@ function buildMain() {
     el("div", { class: "view", id: "view-board", role: "tabpanel", "aria-labelledby": "tab-board", hidden: state.view !== "board" },
     el("section", { class: "tasks", "aria-label": "Tasks" },
       el("div", { class: "harness", id: "harness", hidden: true }),
+      el("section", { class: "acceptance-queue", id: "acceptance-queue", "aria-label": "Open acceptance", hidden: true }),
       el("div", { class: "stats", id: "stats", role: "list", "aria-label": "Team summary" }),
       el("section", { class: "goals", id: "goals", "aria-label": "Long-term goals", hidden: true }),
       el("div", { class: "board", id: "board" }))),
@@ -495,7 +496,7 @@ function renderStats(board) {
     el("div", { class: "stat-label" }, label), el("div", { class: "stat-value" }, value),
     note ? el("div", { class: "stat-note" }, note) : null, extra || null);
   $("stats").replaceChildren(
-    stat("done", "Done", total ? `${pct}%` : "–", total ? `${s.completed} of ${total} execution tasks` : "No execution tasks",
+    stat("done", "Delivered", total ? `${pct}%` : "–", total ? `${s.completed} of ${total} execution tasks` : "No execution tasks",
       el("div", { class: "stat-bar", "aria-hidden": "true" }, el("span", { style: `width:${pct}%` }))),
     stat("progress", "In progress", String(s.in_progress), `${s.waiting || 0} waiting; ${s.goals || 0} goals tracked separately`),
     stat(s.blocked ? "blocked" : "", "Blocked", String(s.blocked), s.blocked ? "waiting on other tasks" : "nothing is stuck"),
@@ -630,11 +631,52 @@ function stageDetails(p) {
     p.artifacts?.length ? el("ul", {}, p.artifacts.map((path) => el("li", {}, el("code", {}, path)))) : null,
     p.verification ? el("p", {}, "Verification (agent reported): " + p.verification) : null);
 }
+function acceptanceBadge(outcome, prefix = "") {
+  const label = { pending: "pending", passed: "passed", failed: "failed" }[outcome];
+  return label ? el("span", { class: "acceptance-badge", "data-outcome": label }, prefix + label) : null;
+}
+function acceptanceDetails(acceptance) {
+  if (!acceptance) return null;
+  return el("div", { class: "stage-history" }, el("h4", {}, "Business acceptance"),
+    el("p", { class: "line" }, acceptanceBadge(acceptance.outcome, "Acceptance "), "Reviewer " + acceptance.reviewer),
+    acceptanceChecks(acceptance.checks));
+}
+function acceptanceChecks(checks) {
+  return el("ul", { class: "acceptance-checks" }, checks.map((check) =>
+      el("li", {}, el("div", {}, acceptanceBadge(check.outcome), " ", check.name),
+        check.evidence ? el("p", {}, check.evidence) : null,
+        check.nextAt ? el("p", { class: "muted" }, "Next check ", el("time", { datetime: check.nextAt }, new Date(check.nextAt).toLocaleString())) : null,
+        check.reportedBy ? el("p", { class: "muted" }, "Reported by " + check.reportedBy, " · ",
+          el("time", { datetime: check.reportedAt }, new Date(check.reportedAt).toLocaleString())) : null)));
+}
+function renderAcceptanceQueue(board) {
+  const tasks = board.tasks.filter((t) => t.status !== "superseded" && t.acceptance && t.acceptance.outcome !== "passed")
+    .sort((a, b) => a.acceptance.openedAt.localeCompare(b.acceptance.openedAt));
+  if (!changed("acceptance", [tasks.map((t) => [t.id, t.subject, t.status, t.acceptance]), tasks.length && Math.floor(Date.now() / 60000)])) return;
+  const queue = $("acceptance-queue");
+  queue.hidden = !tasks.length;
+  const rows = tasks.map((t) => {
+    const acceptance = t.acceptance;
+    const age = ago(Date.parse(acceptance.openedAt));
+    const nextAt = acceptance.checks.map((check) => check.nextAt).filter(Boolean).sort()[0];
+    const delivery = t.status === "completed" ? "Work delivered" : "Work " + t.status.replaceAll("_", " ");
+    return resultDisclosure(JSON.stringify(["acceptance", board.team.name, t.id]), { class: "acceptance-entry" },
+      el("summary", {}, el("span", { class: "acceptance-title" }, t.subject),
+        acceptanceBadge(acceptance.outcome, "Acceptance "),
+        el("span", { class: "muted" }, delivery),
+        el("span", { class: "muted" }, age === "now" ? "Opened just now" : "Open for " + age),
+        el("span", {}, "Reviewer " + acceptance.reviewer),
+        nextAt ? el("span", {}, "Next check ", el("time", { datetime: nextAt }, new Date(nextAt).toLocaleString())) :
+          el("span", { class: "muted" }, "Next check not set")), acceptanceChecks(acceptance.checks));
+  });
+  queue.replaceChildren(el("h2", {}, `Open acceptance (${rows.length})`), ...rows);
+}
 function taskCard(t, byId) {
   const line = el("div", { class: "line" }, el("span", {}, t.id),
     t.priority && t.priority !== "medium" ? el("span", { class: "prio-" + t.priority }, t.priority) : null,
     el("span", {}, t.owner ? "@" + t.owner : "unassigned"),
     t.kind === "goal" ? el("span", {}, "Goal") : null,
+    t.acceptance ? acceptanceBadge(t.acceptance.outcome, "Acceptance ") : null,
     t.status === "completed" && t.metadata?.duration_seconds ? el("span", {}, duration(t.metadata.duration_seconds)) : null);
   const waits = t.blockedBy?.length
     ? el("div", { class: "waits" }, "Waits for " + t.blockedBy.map((id) => byId[id] ? byId[id].subject : id).join(", ")) : null;
@@ -652,9 +694,10 @@ function taskCard(t, byId) {
       latest.nextAction && open ? el("div", {}, "Next action: " + latest.nextAction) : null) : null,
     trigger ? el("div", { class: "waits" }, trigger) : null,
     next ? el("div", { class: "line" }, `Next observation: ${new Date(next.dueAt).toLocaleString()} · ${next.status}`) : null];
-  if (!t.description && !progress.length && !t.result) return el("div", { class: "task" }, head);
+  if (!t.description && !progress.length && !t.result && !t.acceptance) return el("div", { class: "task" }, head);
   const card = el("details", { class: "task", open: state.open.has(t.id) }, el("summary", {}, head),
     t.description ? el("div", { class: "body" }, t.description) : null,
+    acceptanceDetails(t.acceptance),
     progress.length ? el("div", { class: "stage-history" }, el("h4", {}, `Stage history (${progress.length})`),
       [...progress].reverse().map(stageDetails)) : null,
     t.result ? el("div", { class: "stage-history" }, el("h4", {}, "Final result (agent reported)"), resultDetails(t)) : null);
@@ -705,15 +748,17 @@ function renderResults(board) {
     const history = completed.slice(1);
     const earlier = history.length ? resultDisclosure(key + ":history", { class: "result-history" },
       el("summary", {}, `Earlier completed tasks (${history.length})`),
-      history.map((t) => resultDisclosure(key + ":" + t.id, {}, el("summary", {}, t.subject), resultDetails(t)))) : null;
+      history.map((t) => resultDisclosure(key + ":" + t.id, {}, el("summary", {}, t.subject,
+        t.acceptance ? acceptanceBadge(t.acceptance.outcome, "Acceptance ") : null), resultDetails(t), acceptanceDetails(t.acceptance)))) : null;
     return resultDisclosure(key, { class: "agent-results" },
       el("summary", { class: "result-row" }, agent,
-        el("div", { class: "result-latest" }, el("div", { class: "result-subject" }, latest.subject),
+        el("div", { class: "result-latest" }, el("div", { class: "result-subject" }, latest.subject,
+          latest.acceptance ? acceptanceBadge(latest.acceptance.outcome, "Acceptance ") : null),
           latest.result?.summary ? el("p", { class: "result-preview" }, latest.result.summary) : null),
         el("time", { class: "muted result-time", datetime: at, title: (latest.result ? "Reported " : "Updated ") + new Date(at).toLocaleString() },
           new Date(at).toLocaleDateString()),
         el("span", { class: "result-chevron", "aria-hidden": "true" }, "›")),
-      el("div", { class: "result-expanded" }, resultDetails(latest), earlier));
+      el("div", { class: "result-expanded" }, resultDetails(latest), acceptanceDetails(latest.acceptance), earlier));
   });
   $("results").replaceChildren(el("h2", {}, "Latest completed work"),
     el("p", { class: "muted" }, "One result per agent. Expand for files, checks and earlier tasks."),
@@ -721,6 +766,7 @@ function renderResults(board) {
 }
 
 function renderTasks(board) {
+  renderAcceptanceQueue(board);
   if (!changed("tasks", [board.tasks, state.doneShown])) return;
   const scroll = {};
   $("board").querySelectorAll(".list").forEach((n) => { scroll[n.dataset.col] = n.scrollTop; });

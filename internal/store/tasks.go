@@ -137,6 +137,7 @@ func (s *Store) getTaskFast(ctx context.Context, team, id string) (model.Task, e
 }
 
 type UpdateTaskInput struct {
+	Acceptance   *TaskAcceptanceUpdate `json:"acceptance,omitempty"`
 	WaitReview   *model.TaskWaitReview `json:"waitReview,omitempty"`
 	Kind         *string               `json:"kind,omitempty"`
 	ParentID     *string               `json:"parentId,omitempty"`
@@ -183,6 +184,13 @@ func (s *Store) UpdateTask(ctx context.Context, team, id string, in UpdateTaskIn
 			return model.Task{}, invalidf("Submit a wait review separately from task changes")
 		}
 	}
+	if in.Acceptance != nil {
+		rest := in
+		rest.Acceptance, rest.Caller = nil, ""
+		if !reflect.DeepEqual(rest, UpdateTaskInput{}) {
+			return model.Task{}, invalidf("Submit acceptance separately from task changes")
+		}
+	}
 	var (
 		preCheckedHolder string
 		preCheckedDead   bool
@@ -204,6 +212,14 @@ func (s *Store) UpdateTask(ctx context.Context, team, id string, in UpdateTaskIn
 		t, err = getTask(ctx, tx, team, id)
 		if err != nil {
 			return err
+		}
+		if in.Acceptance != nil {
+			previous := t.Acceptance
+			t.Acceptance, err = updateTaskAcceptance(ctx, tx, team, t, *in.Acceptance, in.Caller, s.timestamp())
+			if err != nil || reflect.DeepEqual(previous, t.Acceptance) {
+				return err
+			}
+			return saveTask(ctx, tx, team, t)
 		}
 		oldStatus := t.Status
 		oldKind := t.Kind

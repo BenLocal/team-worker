@@ -540,6 +540,21 @@ body.rail-collapsed .settings-inline { display: flex; }
 .stage-report { font-size: 12px; border-bottom: 1px solid var(--line-2); padding: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .stage-report p { margin: 5px 0; }
 
+.acceptance-queue { max-height: 30vh; overflow: auto; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); }
+.acceptance-queue h2 { margin: 0 0 4px; font-size: 13px; }
+.acceptance-entry { padding: 6px 0; border-top: 1px solid var(--line-2); overflow-wrap: anywhere; }
+.acceptance-entry summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; cursor: pointer; }
+.acceptance-entry summary::before { content: "›"; color: var(--muted); }
+.acceptance-entry[open] summary::before { transform: rotate(90deg); }
+.acceptance-title { font-weight: 600; }
+.acceptance-badge { display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 500; color: var(--amber); background: var(--amber-soft); }
+.acceptance-badge[data-outcome="failed"] { color: var(--red); background: var(--red-soft); }
+.acceptance-badge[data-outcome="passed"] { color: var(--green); background: var(--green-soft); }
+.result-subject .acceptance-badge, .result-history summary .acceptance-badge { margin-inline-start: 6px; }
+.acceptance-checks { margin: 7px 0; padding-inline-start: 18px; font-size: 12px; overflow-wrap: anywhere; }
+.acceptance-checks li + li { margin-top: 7px; }
+.acceptance-checks p { margin: 3px 0; white-space: pre-wrap; }
+
 .term-work, .term-activity, .term-protocol { margin: 0; padding: 0 14px 6px; font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }
 
 .conv-thinking { border: 1px solid var(--line); border-radius: 9px; background: var(--card-2); font-size: 13px; }

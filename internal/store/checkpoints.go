@@ -52,7 +52,7 @@ func (s *Store) CreateCheckpoint(ctx context.Context, team string, in CreateChec
 		if err != nil {
 			return err
 		}
-		caller, err := checkpointCaller(ctx, tx, team, in.Caller)
+		caller, err := taskActor(ctx, tx, team, in.Caller)
 		if err != nil {
 			return err
 		}
@@ -78,7 +78,7 @@ func (s *Store) CreateCheckpoint(ctx context.Context, team string, in CreateChec
 		if task.Owner == "" || (task.Status == model.StatusCompleted || task.Status == model.StatusSuperseded) {
 			return conflictf("Checkpoint requires an owned, unfinished task")
 		}
-		owner, err := checkpointMemberInbox(ctx, tx, team, task.Owner)
+		owner, err := teamMemberInbox(ctx, tx, team, task.Owner)
 		if err != nil {
 			return err
 		}
@@ -96,15 +96,14 @@ func (s *Store) CreateCheckpoint(ctx context.Context, team string, in CreateChec
 	return cp, err
 }
 
-func checkpointCaller(ctx context.Context, q queryer, team, caller string) (string, error) {
+func taskActor(ctx context.Context, q queryer, team, caller string) (string, error) {
 	if caller == "" || caller == OperatorInbox {
 		return OperatorInbox, nil
 	}
-	return checkpointMemberInbox(ctx, q, team, caller)
+	return teamMemberInbox(ctx, q, team, caller)
 }
 
-// Checkpoints need a concrete recipient, unlike free-form inbox messages.
-func checkpointMemberInbox(ctx context.Context, q queryer, team, name string) (string, error) {
+func teamMemberInbox(ctx context.Context, q queryer, team, name string) (string, error) {
 	members, err := listMembers(ctx, q, team)
 	if err != nil {
 		return "", err
@@ -113,13 +112,13 @@ func checkpointMemberInbox(ctx context.Context, q queryer, team, name string) (s
 	for _, member := range members {
 		if member.Name == name || member.InboxName() == name {
 			if inbox != "" {
-				return "", invalidf("Ambiguous checkpoint member %q; use the full inbox name", name)
+				return "", invalidf("Ambiguous member %q; use the full inbox name", name)
 			}
 			inbox = member.InboxName()
 		}
 	}
 	if inbox == "" {
-		return "", invalidf("Checkpoint member %q does not exist", name)
+		return "", invalidf("Member %q does not exist", name)
 	}
 	return inbox, nil
 }
@@ -215,7 +214,7 @@ func (s *Store) UpdateCheckpoint(ctx context.Context, team, id string, in Checkp
 		if err != nil {
 			return err
 		}
-		caller, err := checkpointCaller(ctx, tx, team, in.Caller)
+		caller, err := taskActor(ctx, tx, team, in.Caller)
 		if err != nil {
 			return err
 		}

@@ -198,7 +198,7 @@ team-workerd 记录这些事件：
 | `PUT /v1/teams/{team}/members/{name}/plan-required` | 打开或关闭成员的计划审批要求（`required`、`user`） |
 | `GET/POST /v1/teams/{team}/tasks` | 列出（`status`、`owner`、`priority`、`sort=priority`）/ 创建任务 |
 | `GET /v1/teams/{team}/tasks/stats` | 任务统计 |
-| `GET/PATCH /v1/teams/{team}/tasks/{id}` | 任务详情 / 更新任务；`result` 保存最终结果，`progress` 追加阶段，`kind` / `parentId` 关联目标，`supersededBy` 配合 `status: "superseded"` 交接旧轮 |
+| `GET/PATCH /v1/teams/{team}/tasks/{id}` | 任务详情 / 更新任务；`result` 保存最终结果，`progress` 追加阶段，`acceptance` 记录业务验收，`kind` / `parentId` 关联目标，`supersededBy` 配合 `status: "superseded"` 交接旧轮 |
 | `GET/POST /v1/teams/{team}/checkpoints` | 列出 / 登记单次检查点；登记字段为 `key`、`taskId`、`caller`、`dueAt`、`ackTimeoutSeconds`、`resultDueAt`、`escalateAfterSeconds`、`action`、`expectedEvidence`；时间为带偏移的 RFC3339，时长为秒 |
 | `GET /v1/teams/{team}/checkpoints/{id}` | 查询状态、负责人、截止时间、接手 token、结果及超时记录 |
 | `POST /v1/teams/{team}/checkpoints/{id}` | `action=ack`（负责人接手）、`complete`（需 `token`、`outcome`、`summary`、`evidence`）或 `cancel`（需 `reason`）；均带 `caller`，空值表示 operator。详见[检查点说明](checkpoints.md) |
@@ -316,6 +316,22 @@ Leader 单独 PATCH `{"caller":"<leader-name>","waitReview":{"version":"<waitVer
 ```
 
 `summary` 必须非空；`artifacts` 为文件路径或 URL 列表，`verification` 为检查方法和结果说明。服务端生成 `reportedAt`。传入 `result` 会整体替换已有报告，省略或传 `null` 则保留原报告。任务详情、任务列表和看板快照返回相同的 `result`；历史任务未上报时不返回此字段。看板 Results 页按任务负责人分组，验证说明是 Agent 的上报内容，不代表系统独立验证。
+
+### 任务业务验收
+
+使用独立的 PATCH 请求设置验收要求或回报单项结果。
+
+```json
+{"caller":"operator","acceptance":{"reviewer":"reviewer","required":["Caption timing"]}}
+```
+
+```json
+{"caller":"reviewer","acceptance":{"report":{"check":"Caption timing","outcome":"passed","evidence":"Measured 0.8 seconds against the recording"}}}
+```
+
+Leader 和 operator 可设置验收要求。必验项名称必须非空且唯一，重复提交相同的必验项会保留逐项记录。指定的验收人使用必验项名称报告 `pending`、`passed` 或 `failed`，业务验收通过要求每项都有证据并标记通过。待验或失败的报告可附 RFC3339 格式的 `nextAt`。
+
+任务详情、任务列表和看板中的 `acceptance` 返回 `reviewer`、`outcome`、`openedAt` 和 `checks`。每项记录名称、结论及已提交的证据、下次检查时间和回报人。任务执行状态和依赖沿用原有规则。CLI 用法见 [业务验收](task-progress.md#业务验收)。
 
 ### 成员个人 Markdown 文档
 

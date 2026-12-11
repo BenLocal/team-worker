@@ -22,7 +22,7 @@ import (
 func (a *app) taskCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "task", Short: "Task management"}
 	cmd.AddCommand(a.taskCreateCmd(), a.taskGetCmd(), a.taskUpdateCmd(), a.taskListCmd(),
-		a.taskResultsCmd(), a.taskStatsCmd(), a.taskWaitCmd(), a.taskProgressCmd(), a.taskReviewWaitCmd())
+		a.taskResultsCmd(), a.taskStatsCmd(), a.taskWaitCmd(), a.taskProgressCmd(), a.taskReviewWaitCmd(), a.taskAcceptanceCmd())
 	return cmd
 }
 
@@ -100,6 +100,7 @@ func (a *app) taskGetCmd() *cobra.Command {
 					fmt.Fprintf(w, "  Owner: %s\n", task.Owner)
 				}
 				printTaskTracking(w, task)
+				printTaskAcceptance(w, task.Acceptance)
 				if task.LockedBy != "" {
 					fmt.Fprintf(w, "  Locked by: %s (since %s)\n", task.LockedBy, formatTimestamp(task.LockedAt))
 				}

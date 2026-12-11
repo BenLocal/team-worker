@@ -202,6 +202,45 @@ def fixture():
                 "--next-action",
                 "Inspect a supplied sample",
             )
+            delivery = cli(
+                "task", "create", "demo", "Live caption delivery", "--owner", "alice"
+            )
+            cli(
+                "task",
+                "acceptance",
+                "set",
+                "demo",
+                delivery["id"],
+                "--reviewer",
+                "leader",
+                "--require",
+                "Live text appears with speech",
+            )
+            cli(
+                "task",
+                "update",
+                "demo",
+                delivery["id"],
+                "--status",
+                "completed",
+                "--result",
+                "Read-only window finished",
+            )
+            cli(
+                "task",
+                "acceptance",
+                "report",
+                "demo",
+                delivery["id"],
+                "--check",
+                "Live text appears with speech",
+                "--outcome",
+                "pending",
+                "--evidence",
+                "Still needs an online caption window",
+                "--next-at",
+                at.isoformat(),
+            )
             manifest = {
                 "url": url,
                 "key": env["TEAM_WORKER_API_KEY"],
@@ -211,6 +250,7 @@ def fixture():
                 "current": current["id"],
                 "dependent": dep["id"],
                 "checkpoint": checkpoint["id"],
+                "delivery": delivery["id"],
             }
             yield cli, manifest
         finally:
@@ -238,6 +278,17 @@ def run_browser(cli, m):
             page.get_by_label("Access key").fill(m["key"])
             page.get_by_role("button", name="Sign in").click()
             page.wait_for_load_state("networkidle")
+            queue = page.get_by_role("region", name="Open acceptance")
+            expect(queue).to_contain_text("Live caption delivery")
+            expect(queue).to_contain_text("Work delivered")
+            expect(queue).to_contain_text("Acceptance pending")
+            expect(queue).to_contain_text("Reviewer leader")
+            expect(queue).to_contain_text("Next check")
+            queue.get_by_text("Live caption delivery", exact=True).click()
+            expect(
+                queue.get_by_text("Still needs an online caption window")
+            ).to_be_visible()
+
             expect(page.locator("#goals")).to_contain_text("Continuous coverage")
             expect(page.locator("#goals")).to_contain_text("Long-term goals (2)")
             expect(page.locator("#goals")).to_contain_text(
@@ -289,7 +340,7 @@ def run_browser(cli, m):
             )
             page.set_viewport_size({"width": 390, "height": 844})
             expect(card).to_be_visible()
-            for selector in ("#goals", "#board"):
+            for selector in ("#goals", "#board", "#acceptance-queue"):
                 assert page.locator(selector).evaluate(
                     "e => e.scrollWidth <= e.clientWidth"
                 )
@@ -304,9 +355,31 @@ def run_browser(cli, m):
                 ).replace(".png", "-mobile.png"),
                 full_page=True,
             )
+            cli(
+                "task",
+                "acceptance",
+                "report",
+                "demo",
+                m["delivery"],
+                "--check",
+                "Live text appears with speech",
+                "--outcome",
+                "passed",
+                "--evidence",
+                "Real-time text observed during recorded speech",
+            )
+            expect(queue).to_be_hidden(timeout=15000)
+            delivery = page.locator("#board .task").filter(
+                has=page.get_by_text("Live caption delivery", exact=True)
+            )
+            expect(delivery).to_contain_text("Acceptance passed")
+            delivery.locator(":scope > summary").click()
+            expect(
+                delivery.get_by_text("Real-time text observed during recorded speech")
+            ).to_be_visible()
             assert not errors, errors
             print(
-                "PASS: goals, stage history, safe text, live waits, supersession, preserved dependencies, narrow layout"
+                "PASS: goals, stage history, safe text, live waits, supersession, preserved dependencies, acceptance queue and narrow layout"
             )
         finally:
             browser.close()
