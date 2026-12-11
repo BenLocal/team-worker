@@ -6,7 +6,7 @@
 
 ## 一、项目概览
 
-- 定位：用 Go 重写的 [ClawTeam](https://github.com/HKUDS/ClawTeam) 多 Agent 协作工具，给 Agent 和人用的团队 / 任务 / 收件箱 CLI；daemon 和 Agent 在同一台机器上运行，CLI 可在本机走 socket，也可走 HTTP 远程操作。
+- 定位：通过 Codex app-server 运行成员的多团队 Agent 协作平台。同一个 daemon 管理各团队的会话、任务、消息和验收记录，提供 Web 看板和可远程调用的 CLI。
 - 仓库形态：单 Go module `github.com/benlocal/team-worker`，两个入口 `cmd/team-worker`、`cmd/team-workerd`；`skills/teamworker` 是随仓库分发的远程操作 skill；Agent 的协作规则在 `internal/spawn/prompt.md`（嵌入二进制，作为第一条提示词）。
 - 主要语言与版本：Go 1.26（`go.mod` 中 `go 1.26.0`）。
 - 结构总览：见 `architecture.md`。

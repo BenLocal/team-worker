@@ -1,9 +1,9 @@
 # team-worker
 
-用 Go 重写的 [ClawTeam](https://github.com/HKUDS/ClawTeam) 多 Agent 协作工具。daemon 和 Agent 运行在同一台机器上，可以直接装在本机，也可以用 Docker 镜像部署到服务器，再用 CLI 通过 HTTP 远程操作。仓库包含两个程序：
+team-worker 是一个多团队 Agent 协作平台。同一个 daemon 管理多个团队，通过独立的 Codex app-server 进程运行每位 Leader 和 Worker。成员用 CLI 查任务和收发消息，人可以从 Web 看板查看会话、任务和验收结果。
 
 - `team-workerd`：常驻服务，独占一个 SQLite 数据库，在 Unix socket 上提供 HTTP/JSON API。团队、成员、任务和收件箱都存在这个库里。
-- `team-worker`：命令行客户端，Agent 和人都通过它查任务、改状态、收发消息。命令结构沿用 ClawTeam 的 `team`、`task`、`inbox`，`--json` 输出的字段名与 ClawTeam 一致。
+- `team-worker`：命令行客户端，可通过本机 Unix socket 或 HTTP 操作远程 daemon，支持 `--json` 输出。
 
 ## 安装
 
