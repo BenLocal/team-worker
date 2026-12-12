@@ -16,6 +16,7 @@ import (
 
 	"github.com/benlocal/team-worker/internal/client"
 	"github.com/benlocal/team-worker/internal/config"
+	"github.com/benlocal/team-worker/internal/model"
 )
 
 type app struct {
@@ -52,6 +53,7 @@ func NewRoot(newClient func() *client.Client) *cobra.Command {
 	}
 	root := &cobra.Command{
 		Use:           "team-worker",
+		Version:       model.CurrentHealth().Version,
 		Short:         "Coordinate a team of CLI agents through team-workerd",
 		SilenceUsage:  true,
 		SilenceErrors: true,

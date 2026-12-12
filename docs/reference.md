@@ -37,7 +37,6 @@ team-workerd.log      自动拉起时的服务日志（按大小轮转，旧文�
 team-workerd.out      自动拉起时的启动错误和崩溃输出
 workspaces/<team>/<agent>/   spawn 创建的 Agent 工作目录
 logs/<team>/<agent>.log      Agent 的运行日志
-run/                  适配器在 Agent 启动前写入的文件
 ```
 
 ## HTTP 远程调用
@@ -62,7 +61,7 @@ TEAM_WORKER_SERVER_URL='' TEAM_WORKER_API_KEY='' team-worker team discover
 
 `team-worker config health` 检查 CLI 依赖的东西，配置不对时先跑它。本地模式检查数据目录能否写入、数据库能否被当前用户以读写方式打开、socket 的权限是否为 0600，以及 daemon 是否应答；远程模式检查服务地址、是否设置了 Key，以及服务端是否应答。它不会启动 daemon：socket 文件还在但 daemon 已经退出时，报告 socket 不应答。发现问题时退出码为 1，`--json` 输出的字段名与 ClawTeam 的 `config health` 一致（`data_dir`、`writable`、`latency_ms`、`teams_count` 等），另有 `problems` 列出发现的问题。服务部署在反向代理的子路径下时，`TEAM_WORKER_SERVER_URL` 要带上这个路径（比如 `http://server-host:28088/team-worker-api`），否则请求会落到代理的其他位置。
 
-team-workerd 是服务端，所有实际工作都由它完成；team-worker 只是客户端，走本地 socket 还是 HTTP 只是传输方式不同，命令的行为完全一样。启动成员（`spawn`、`launch`、`agent resume`、`harness conduct`）、停止成员（`agent stop`、`team cleanup`、`harness abort`）、看成员终端（`agent screen`）、读原生会话文件（`cost sync`、补抓 Codex 的会话 ID）都在 daemon 所在的机器上进行。成员继承 **daemon 的环境变量**，再叠加适配器、profile、模板和请求里的 `--env`；profile 和按名字引用的模板也来自 daemon 那台机器的 `~/.team-worker`。命令里的路径（`--cwd` 等）指 daemon 那台机器上的路径；`--task-file`、`--team-prompt-file` 和 `launch` 的模板文件例外，由客户端读出内容发过去。看板的实时终端只在看板跑在 daemon 那台机器上时可用（`team-workerd --board`）。
+team-workerd 在 daemon 所在的机器上启动和停止成员、读取成员终端和原生会话文件。team-worker 通过本地 socket 或 HTTP 调同一组 API。成员继承 daemon 的环境变量，profile、模板和请求里的 `--env` 可以再提供变量。按名称引用的 profile 和模板来自 daemon 的 `~/.team-worker`，`--cwd` 也指 daemon 上的路径。`--task-file`、`--team-prompt-file` 和传给 `launch` 的模板文件由客户端读取后发送。用 `team-workerd --board` 查看实时对话。
 
 ### 操作员模式：`--remote`
 
@@ -180,7 +179,8 @@ team-workerd 记录这些事件：
 
 | 方法和路径 | 说明 |
 |---|---|
-| `GET /v1/health` | 健康检查 |
+| `GET /v1/health` | 返回 `status`、构建版本 `version`、API 协议号 `protocol` 和支持的功能列表 `features` |
+| `GET /v1/metrics` | daemon 进程指标，`delivery` 包含投递延迟、合批、重试和实际 RPC 模式 |
 | `GET /v1/access-key` | 读取 CLI HTTP 与 Web 共用的 Key，仅限本地 socket |
 | `GET/POST /v1/teams` | 列出 / 创建团队 |
 | `GET /v1/overview` | 所有团队的概况：leader、成员数、任务数、未读消息数（`board overview` 用它） |
@@ -202,7 +202,13 @@ team-workerd 记录这些事件：
 | `GET/POST /v1/teams/{team}/checkpoints` | 列出 / 登记单次检查点；登记字段为 `key`、`taskId`、`caller`、`dueAt`、`ackTimeoutSeconds`、`resultDueAt`、`escalateAfterSeconds`、`action`、`expectedEvidence`；时间为带偏移的 RFC3339，时长为秒 |
 | `GET /v1/teams/{team}/checkpoints/{id}` | 查询状态、负责人、截止时间、接手 token、结果及超时记录 |
 | `POST /v1/teams/{team}/checkpoints/{id}` | `action=ack`（负责人接手）、`complete`（需 `token`、`outcome`、`summary`、`evidence`）或 `cancel`（需 `reason`）；均带 `caller`，空值表示 operator。详见[检查点说明](checkpoints.md) |
-| `POST /v1/teams/{team}/messages` | 发消息。可选 `idempotencyKey` 让同一团队内重试返回原消息，同键不同请求返回 409。可选 `expectedLeader` 校验收件箱仍属于指定的现任 Leader。聊天接入可同时提供 `chatBindingId` 和 `chatSenderId`，在同一事务校验接收开关和发送权限 |
+| `GET/POST /v1/teams/{team}/schedules` | 列出 / 创建周期计划。创建字段为 `name`、`cron`、`timezone` 和含一个动作的 `action` |
+| `GET/PATCH/DELETE /v1/teams/{team}/schedules/{name}` | 查看状态、用 `{"enabled": false}` 暂停或用 `{"enabled": true}` 恢复、删除计划 |
+| `POST /v1/teams/{team}/retro` | 生成并投递复盘报告，请求可指定 `day` 和 `timezone`，默认 UTC 的昨天 |
+| `GET /v1/teams/{team}/retro/{day}` | 读取已生成的日报 |
+| `GET/POST /v1/teams/{team}/retro/changes` | 列出或登记已应用的流程改动，登记要求操作员和已批准计划 |
+| `POST /v1/teams/{team}/retro/changes/{id}/rollback` | 操作员用 `caller` 和 `evidence` 登记已完成的回滚 |
+| `POST /v1/teams/{team}/messages` | 发消息。点对点类型 `operator_question` 和 `operator_reply` 必须提供 `key`，见下文。可选 `idempotencyKey` 让同一团队内重试返回原消息，同键不同请求返回 409。可选 `expectedLeader` 校验收件箱仍属于指定的现任 Leader。聊天接入可同时提供 `chatBindingId` 和 `chatSenderId`，在同一事务校验接收开关和发送权限 |
 | `POST /v1/teams/{team}/broadcast` | 广播给除发件人外的所有成员 |
 | `GET /v1/teams/{team}/messages/log` | 消息历史（`limit`、`from`）。传 `cursor=latest` 获取当前水位，或传上次的 `nextCursor` 获取升序分页 `{items,nextCursor,hasMore}`。游标模式支持 `limit` 和 `includeChatEvents=true`，读取不消费收件箱 |
 | `GET /v1/chat/settings` | 读取聊天接入的配置版本和团队绑定，含 daemon 保存的 `bindingId` 和初始水位 `startCursor` |
@@ -219,7 +225,7 @@ team-workerd 记录这些事件：
 | `POST /v1/teams/{team}/inboxes/{agent}/receive` | 消费消息；`wait=30s` 时长轮询，有新消息立即返回 |
 | `GET/PUT /v1/teams/{team}/prompt` | 读取 / 设置团队说明 |
 | `GET/PUT /v1/teams/{team}/members/{name}/prompt?user=...` | 读取 / 设置成员专属提示词，`user` 默认空；设置时通知对应成员 |
-| `GET /v1/teams/{team}/board` | 看板数据：成员及进程状态、任务、统计、最近消息 |
+| `GET /v1/teams/{team}/board` | 看板数据：成员及进程状态、任务、统计、最近消息和待答列表 `operatorQuestions`（为空时省略） |
 | `GET/POST /v1/teams/{team}/agents` | 列出 Agent（含实时存活检测）/ 登记已启动的 Agent |
 | `GET /v1/teams/{team}/agents/{name}` | Agent 详情，含当前 Run 的 protocol 投递、读取、确认记录 |
 | `GET /v1/teams/{team}/agents/{name}/protocol` | 只读当前版本、角色与团队指令，不登记读取 |
@@ -230,7 +236,7 @@ team-workerd 记录这些事件：
 | `POST /v1/teams/{team}/agents/{name}/resume` | 续接成员保存的原生会话（`model.ResumeRequest`：可覆盖 keepalive、重启次数、任务说明、`--env`、profile），`replace` 先停掉当前进程 |
 | `POST /v1/teams/{team}/agents/{name}/terminate` | 停掉成员：登记停止意图（keepalive 不再重启）、结束进程、释放任务 |
 | `GET /v1/teams/{team}/agents/{name}/screen?lines=N` | 成员实时输出流（或日志）当前尾部内容 |
-| `GET /v1/teams/{team}/agents/{name}/transcript?thread_id=&limit=N` | 从独立对话库 `transcripts.db` 读取成员的 session 与对话记录 |
+| `GET /v1/teams/{team}/agents/{name}/transcript?thread_id=&run_id=&limit=N&before_id=N` | 从 `transcripts.db` 读取成员的 session 和对话记录，可按 thread、run 及分页游标筛选 |
 | `POST /v1/teams/{team}/costs/sync?agent=...` | 从 daemon 那台机器上的原生会话文件记录 token 用量 |
 | `POST /v1/agents/restore` | 续接所有团队里没有停止意图、记录为运行中或中断退出（退出码 -1）、进程已不在、保存了会话的成员（daemon 启动时自动执行一次），返回每个成员的结果 `model.RestoredAgent` |
 | `POST /v1/launch` | 按模板建团队并启动全部成员（`model.LaunchRequest`；`templateText` 是客户端读出的模板文件内容） |
@@ -284,6 +290,36 @@ Web 看板（`team-workerd --board` 或 `board serve`）的提示词读取接口
 | `GET /api/service-auth/magpie` | `TEAM_WORKER_MAGPIE_SESSION_LOGIN=1` 时给 Nginx `auth_request` 用：会话有效时返回 204，`X-Magpie-Key` 头带 Magpie Web Key；未开启返回 404 |
 | `GET /api/teams/{team}/prompt` | 查看团队公共提示词 |
 | `GET /api/teams/{team}/members/{name}/prompt?user=...` | 查看成员专属提示词，`user` 默认空 |
+
+### Run 回放
+
+`run_id` 是 team-worker 记录的运行 ID。成员续接同一 Codex thread 后会获得新的 run ID。两个筛选参数同时提供时，消息必须同时符合两者。消息每页按 ID 从小到大返回，默认取最新 100 条，上限 1000 条。指定 run 时用响应的 `nextBeforeId` 作为下一页的 `before_id`，没有该字段时表示已到最早一页。`sessions` 始终列出该成员最近 20 个 run 的摘要。
+
+指定 run 后，`turns` 按轮次 ID 返回本页涉及的轮次边界。新记录的轮次带 `startedAt`、`endedAt` 和 `status`，跨页也能查到完整边界。只有一端或没有边界的轮次显示已有时间。对话库保留每个成员最近 5 个 run 已记录的全部条目，单条工具输出仍按大小截断。
+
+### 投递指标
+
+`GET /v1/metrics` 的 `delivery` 数值从 daemon 启动开始累计。延迟以消息入队到 app-server 确认接收的时间计算，单位为毫秒。
+
+| 字段 | 含义 |
+|---|---|
+| `batches`、`messages` | 成功投递的批次和消息数 |
+| `avgBatchSize`、`maxBatchSize` | 成功批次的平均和最大消息数 |
+| `failures`、`retries` | 投递失败次数和实际再次尝试的次数 |
+| `turnStarts`、`turnSteers`、`steerShare` | 最终接受消息的 RPC 次数，及 `turn/steer` 在成功批次中的占比 |
+| `latencySamples`、`latencyTotalMs`、`latencyAvgMs`、`latencyMaxMs` | 延迟样本数、总和、平均值和最大值 |
+
+### 周期计划动作
+
+每份计划的 `action` 必须包含下列一个动作对象。`timezone` 默认为 `UTC`。
+
+| 动作键 | 字段 |
+|---|---|
+| `task` | `subject`，可选 `description`、`owner` |
+| `message` | `to`、`content` |
+| `prompt` | `profile`、`text`，可选 `cwd` |
+| `reflection` | `member`，成员带用户时填 `user` |
+| `retro` | 空对象 `{}`，报告使用计划的时区 |
 
 ### 任务阶段与交接
 
@@ -359,3 +395,21 @@ Leader 和 operator 可设置验收要求。必验项名称必须非空且唯一
 受管接口仅接受规定范围内的相对 Markdown 路径，拒绝符号链接，正文上限 256 KiB，请求体上限 2 MiB。路径或正文无效返回 400，资料不存在返回 404，版本冲突返回 409。`--json` 的 CLI 返回相同结果结构。
 
 `config.json` 新增可选 `memory` 配置，包含 `root`（默认 `<数据目录>/agent-data`）、`context_bytes`（默认 24576）、`poll_seconds`（默认 10）。更改后重启 daemon 生效，目录不自动迁移。
+
+## 版本检查与消息时间
+
+用 `team-worker --version` 查看 CLI 构建版本。缺少 Git 信息时显示 `dev`，构建时有本地修改会带 `-dirty`。运行 `team-worker --remote prod config health` 查看两端版本、API 协议号和服务端声明的功能。JSON 增加 `cli_version`、`server_version`、`protocol`、`features`。协议不同、缺少所需功能或旧服务端未提供兼容信息时退出码为 1。不同提交只要协议和功能兼容即可。反代路径仍需单独核对。
+
+消息的 `timestamp` 由服务端记录。投递给 Agent 时，消息头显示 UTC 发送时间，批次头显示 UTC 投递时间。正文保留原样，包括作者描述的观测时间和计划时间。执行定时操作前应重新核对系统时钟。
+
+## 等待操作员答复
+
+确实需要用户决定时，Leader 用唯一标识提问。普通消息不进入待答列表。以下示例中团队的 Leader 名为 `leader`。
+
+```bash
+team-worker inbox send demo operator --type operator_question --key window-1 "Which window should we use?"
+team-worker --remote prod board show demo
+team-worker --remote prod inbox send demo leader --type operator_reply --key window-1 "Skip this window."
+```
+
+待答列表显示在 Web 看板和 `board show`，不受最近消息条数限制。读取收件箱不会关闭问题。未答满一小时后，daemon 向 operator 收件箱追加一次提醒，重启后会补发到期的提醒。回复使用原标识，关闭后标识不能复用。普通回复和旧消息不自动匹配。此机制沿用收件箱的发送者声明，不能用作身份认证或操作授权，不会自动执行任何操作。

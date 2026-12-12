@@ -9,9 +9,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/benlocal/team-worker/internal/config"
+	"github.com/benlocal/team-worker/internal/model"
 	"github.com/spf13/cobra"
 )
 
@@ -94,20 +97,24 @@ func orEmpty(v string) string {
 // health is the result of config health. Field names follow ClawTeam's
 // `config health` where both have the same check.
 type health struct {
-	Mode             string  `json:"mode"`
-	Remote           string  `json:"remote,omitempty"`
-	DataDir          string  `json:"data_dir,omitempty"`
-	DataDirSource    string  `json:"data_dir_source,omitempty"`
-	Exists           bool    `json:"exists"`
-	Writable         bool    `json:"writable"`
-	LatencyMS        float64 `json:"latency_ms"`
-	Database         string  `json:"database,omitempty"`
-	DatabaseWritable bool    `json:"database_writable"`
-	Socket           string  `json:"socket,omitempty"`
-	SocketMode       string  `json:"socket_mode,omitempty"`
-	ServerURL        string  `json:"server_url,omitempty"`
-	ServerURLSource  string  `json:"server_url_source,omitempty"`
-	APIKeySet        bool    `json:"api_key_set"`
+	CLIVersion       string   `json:"cli_version"`
+	ServerVersion    string   `json:"server_version,omitempty"`
+	Protocol         int      `json:"protocol,omitempty"`
+	Features         []string `json:"features,omitempty"`
+	Mode             string   `json:"mode"`
+	Remote           string   `json:"remote,omitempty"`
+	DataDir          string   `json:"data_dir,omitempty"`
+	DataDirSource    string   `json:"data_dir_source,omitempty"`
+	Exists           bool     `json:"exists"`
+	Writable         bool     `json:"writable"`
+	LatencyMS        float64  `json:"latency_ms"`
+	Database         string   `json:"database,omitempty"`
+	DatabaseWritable bool     `json:"database_writable"`
+	Socket           string   `json:"socket,omitempty"`
+	SocketMode       string   `json:"socket_mode,omitempty"`
+	ServerURL        string   `json:"server_url,omitempty"`
+	ServerURLSource  string   `json:"server_url_source,omitempty"`
+	APIKeySet        bool     `json:"api_key_set"`
 	// Daemon is running, not running or unreachable.
 	Daemon     string   `json:"daemon"`
 	TeamsCount int      `json:"teams_count"`
@@ -120,7 +127,7 @@ type health struct {
 const healthTimeout = 10 * time.Second
 
 func (a *app) checkHealth(ctx context.Context) health {
-	h := health{Problems: []string{}}
+	h := health{CLIVersion: model.CurrentHealth().Version, Problems: []string{}}
 	h.User, h.UserSource = config.IdentityFromEnv().User, source("TEAM_WORKER_USER", config.Load().User != "")
 	checkConfigFile(&h)
 	if url := config.ServerURL(); url != "" {
@@ -239,6 +246,36 @@ func (a *app) probeDaemon(ctx context.Context, h *health) {
 		return
 	}
 	h.Daemon, h.TeamsCount = "running", len(teams)
+	info, err := a.client().HealthInfo(ctx)
+	if err != nil {
+		h.problem("checking server compatibility: %v", err)
+		return
+	}
+	h.checkCompatibility(info)
+}
+
+func (h *health) checkCompatibility(info model.HealthInfo) {
+	local := model.CurrentHealth()
+	h.ServerVersion, h.Protocol, h.Features = info.Version, info.Protocol, info.Features
+	if info.Status != "ok" {
+		h.problem("unexpected health status %q", info.Status)
+	}
+	if info.Version == "" || info.Protocol == 0 {
+		h.problem("server does not report compatibility; update team-workerd to match this CLI")
+		return
+	}
+	if info.Protocol != local.Protocol {
+		h.problem("API protocol mismatch: CLI %d, daemon %d", local.Protocol, info.Protocol)
+	}
+	var missing []string
+	for _, name := range local.Features {
+		if !slices.Contains(info.Features, name) {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		h.problem("server missing features: %s; update team-workerd", strings.Join(missing, ", "))
+	}
 }
 
 func (h *health) problem(format string, args ...any) {
@@ -259,6 +296,10 @@ func source(env string, inFile bool) string {
 
 func printHealth(w io.Writer, h health) {
 	yes := map[bool]string{true: "yes", false: "no"}
+	fmt.Fprintf(w, "CLI version: %s\n", h.CLIVersion)
+	if h.ServerVersion != "" {
+		fmt.Fprintf(w, "Server version: %s (API %d)\nFeatures: %s\n", h.ServerVersion, h.Protocol, strings.Join(h.Features, ", "))
+	}
 	fmt.Fprintf(w, "Mode: %s\n", h.Mode)
 	if h.Mode == "remote" {
 		if h.Remote != "" {

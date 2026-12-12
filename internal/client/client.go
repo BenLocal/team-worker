@@ -155,6 +155,9 @@ func (c *Client) doOnce(ctx context.Context, method, path string, query url.Valu
 		}
 		if json.Unmarshal(data, &e) != nil || e.Error == "" {
 			e.Error = fmt.Sprintf("team-workerd returned %s", resp.Status)
+			if resp.StatusCode == http.StatusNotFound && path != "/v1/health" {
+				e.Error += "; check the API base path and CLI/daemon compatibility with config health"
+			}
 		}
 		return &APIError{Status: resp.StatusCode, Msg: e.Error}
 	}

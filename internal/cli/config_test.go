@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/benlocal/team-worker/internal/model"
 )
 
 // runHealth runs config health and decodes its JSON.
@@ -181,5 +183,31 @@ func TestConfigRejectsUnknownKeyAndBadValue(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".team-worker", "config.json")); !os.IsNotExist(err) {
 		t.Fatalf("a rejected set must not write the file: %v", err)
+	}
+}
+
+func TestHealthCompatibility(t *testing.T) {
+	h := newHarness(t)
+	operatorFixture(t, h, 0600)
+	out, ok := h.run("--remote", "prod", "--json", "config", "health")
+	if !ok || !strings.Contains(out, "server_version") || !strings.Contains(out, "cli_version") || !strings.Contains(out, "operator_questions") {
+		t.Fatal(out)
+	}
+}
+
+func TestCompatibilityProblems(t *testing.T) {
+	current := model.CurrentHealth()
+	for _, info := range []model.HealthInfo{{Status: "ok"}, {Status: "ok", Version: "other", Protocol: current.Protocol + 1, Features: current.Features}, {Status: "ok", Version: "other", Protocol: current.Protocol, Features: []string{"schedule"}}} {
+		var h health
+		h.checkCompatibility(info)
+		if len(h.Problems) == 0 {
+			t.Fatalf("accepted incompatible server %+v", info)
+		}
+	}
+	current.Version = "different-compatible-build"
+	var h health
+	h.checkCompatibility(current)
+	if len(h.Problems) != 0 {
+		t.Fatal(h.Problems)
 	}
 }

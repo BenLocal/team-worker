@@ -93,7 +93,8 @@ team-worker agent restore || echo 'warning: restoring the agents failed; see tea
 # Keep team-workerd alive if it crashes unexpectedly while the container runs.
 (
     while sleep 15; do
-        if ! TEAM_WORKER_NO_AUTOSTART=1 team-worker config health >/dev/null 2>&1; then
+        # Probe liveness only. A compatibility warning must not trigger agent restore.
+        if ! TEAM_WORKER_NO_AUTOSTART=1 team-worker team discover >/dev/null 2>&1; then
             echo 'warning: team-workerd became unhealthy; restarting daemon and restoring agents' >&2
             env -u TEAM_WORKER_NO_AUTOSTART team-worker team discover >/dev/null 2>&1 || true
             team-worker agent restore >/dev/null 2>&1 || true

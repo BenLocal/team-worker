@@ -194,7 +194,7 @@ func (s *Server) routes() {
 		respond(w, map[string]string{"key": key}, err)
 	})
 	m.HandleFunc("GET /v1/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		writeJSON(w, http.StatusOK, model.CurrentHealth())
 	})
 	m.HandleFunc("GET /v1/metrics", s.metrics)
 

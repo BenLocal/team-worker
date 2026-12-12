@@ -490,3 +490,10 @@ func (c *Client) StopConducting(ctx context.Context, team string) (bool, error) 
 	}](c, ctx, http.MethodDelete, teamPath(team, "harness", "conduct"), nil, nil)
 	return out.Stopped, err
 }
+
+// HealthInfo probes capabilities without auto-starting a daemon.
+func (c *Client) HealthInfo(ctx context.Context) (model.HealthInfo, error) {
+	var info model.HealthInfo
+	err := c.doOnce(ctx, http.MethodGet, "/v1/health", nil, nil, &info)
+	return info, err
+}
