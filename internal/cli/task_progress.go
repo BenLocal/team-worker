@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -19,7 +20,7 @@ func (a *app) taskProgressCmd() *cobra.Command {
 		Short: "Append a stage report without replacing the final result",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			t, err := a.client().UpdateTask(cmd.Context(), args[0], args[1], store.UpdateTaskInput{Progress: &p, Caller: config.IdentityFromEnv().AgentName})
+			t, err := a.client().UpdateTask(cmd.Context(), args[0], args[1], store.UpdateTaskInput{Progress: &p, Caller: config.IdentityFromEnv().AgentName, ReporterRunID: os.Getenv("TEAM_WORKER_RUN_ID")})
 			if err != nil {
 				return a.fail(err)
 			}

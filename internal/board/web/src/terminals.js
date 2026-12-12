@@ -94,6 +94,8 @@ export class AgentTerminal {
     this.scrollRaf = null;
     this.scrollClearRaf = null;
     this.historyLimit = DEFAULT_HISTORY_LIMIT;
+    this.runCursors = [0];
+    this.nextBeforeId = 0;
     this.ws = null;
     this.retryTimer = null;
     this.pollTimer = null;
@@ -127,6 +129,8 @@ export class AgentTerminal {
       </div>
       <div class="term-actions">
         <button type="button" class="prompt">Prompt</button>
+        <select class="replay-run" aria-label="Conversation run"><option value="">Recent conversation</option></select>
+        <button type="button" class="newer-history" hidden>Newer</button>
         <button type="button" class="more-history">Load more</button>
         <button type="button" class="reconnect">Reconnect</button>
         <button type="button" class="expand">Full screen</button>
@@ -145,6 +149,8 @@ export class AgentTerminal {
     this.error = this.element.querySelector(".term-error");
     this.promptButton = this.element.querySelector(".prompt");
     this.moreButton = this.element.querySelector(".more-history");
+    this.newerButton = this.element.querySelector(".newer-history");
+    this.runSelect = this.element.querySelector(".replay-run");
     this.viewport = this.element.querySelector(".conv-viewport");
     this.feed = this.element.querySelector(".conv-feed");
     this.historyLabel = this.element.querySelector(".conv-history-label");
@@ -158,7 +164,23 @@ export class AgentTerminal {
       else this.loadTranscript();
     });
     this.moreButton.addEventListener("click", () => {
-      this.historyLimit = Math.min(MAX_HISTORY_LIMIT, this.historyLimit + 120);
+      if (this.runSelect.value) {
+        if (!this.nextBeforeId) return;
+        this.runCursors.push(this.nextBeforeId);
+      } else {
+        this.historyLimit = Math.min(MAX_HISTORY_LIMIT, this.historyLimit + DEFAULT_HISTORY_LIMIT);
+      }
+      this.loadTranscript();
+    });
+    this.newerButton.addEventListener("click", () => {
+      if (this.runCursors.length < 2) return;
+      this.runCursors.pop();
+      this.loadTranscript();
+    });
+    this.runSelect.addEventListener("change", () => {
+      this.runCursors = [0];
+      this.autoScroll = !this.runSelect.value;
+      this.jumpBtn.hidden = true;
       this.loadTranscript();
     });
     this.element.querySelector(".expand").addEventListener("click", async () => {
@@ -193,7 +215,7 @@ export class AgentTerminal {
     this.viewport.addEventListener("pointerdown", cancelProgrammaticScroll, { passive: true });
 
     this.viewport.addEventListener("scroll", () => {
-      if (this.programmaticScroll) return;
+      if (this.programmaticScroll || this.runSelect.value) return;
       const gap = this.viewport.scrollHeight - this.viewport.scrollTop - this.viewport.clientHeight;
       this.autoScroll = gap < 40;
       this.jumpBtn.hidden = this.autoScroll;
@@ -298,21 +320,33 @@ export class AgentTerminal {
 
   async loadTranscript() {
     const seq = ++this.transcriptSeq;
+    const runId = this.runSelect.value;
+    const limit = runId ? DEFAULT_HISTORY_LIMIT : this.historyLimit;
+    const query = new URLSearchParams({ limit });
+    if (runId) query.set("run_id", runId);
+    const beforeId = this.runCursors.at(-1);
+    if (beforeId) query.set("before_id", beforeId);
+    this.moreButton.disabled = this.newerButton.disabled = true;
     try {
       const data = await request(
-        `api/teams/${encodeURIComponent(this.team)}/agents/${encodeURIComponent(this.member.name)}/transcript?limit=${this.historyLimit}`,
+        `api/teams/${encodeURIComponent(this.team)}/agents/${encodeURIComponent(this.member.name)}/transcript?${query}`,
       );
       // Only the latest request renders; an older answer may arrive last.
       if (this.disposed || seq !== this.transcriptSeq) return;
       const messages = Array.isArray(data.messages) ? data.messages : [];
       const sessions = Array.isArray(data.sessions) ? data.sessions : [];
-      if (sessions.length > 0 && sessions[0].threadId) {
-        this.threadId = sessions[0].threadId;
-        this.threadEl.textContent = `thread ${this.threadId.slice(0, 12)}`;
+      this.runSelect.replaceChildren(new Option("Recent conversation", ""), ...sessions.map((session) =>
+        new Option(`Run ${session.runId.slice(0, 8)} · ${new Date(session.startedAt).toLocaleString()}`, session.runId)));
+      if (runId && !sessions.some((session) => session.runId === runId)) {
+        this.runSelect.add(new Option(`Run ${runId.slice(0, 8)}`, runId));
       }
+      this.runSelect.value = runId;
+      const threadId = (runId ? sessions.find((session) => session.runId === runId)?.threadId : sessions[0]?.threadId) || "";
+      if (!runId && threadId) this.threadId = threadId;
+      this.threadEl.textContent = threadId ? `thread ${threadId.slice(0, 12)}` : "";
       // Items still streaming are not saved yet; keep them across the reload
       // only while the agent is still live.
-      const streaming = this.state.live ? [...this.itemNodes].filter(([, node]) => node.live) : [];
+      const streaming = this.state.live && !runId ? [...this.itemNodes].filter(([, node]) => node.live) : [];
       const keepMdIds = new Set(streaming.map(([, node]) => node.mdId).filter(Boolean));
       this.streamdown.clear(keepMdIds);
       this.feed.replaceChildren();
@@ -322,10 +356,12 @@ export class AgentTerminal {
       if (messages.length === 0) {
         const empty = document.createElement("div");
         empty.className = "conv-empty";
-        empty.textContent = this.state.live
+        empty.textContent = runId ? "No saved items for this run." : this.state.live
           ? "Connected. Waiting for conversation activity..."
           : (this.state.reason || "No conversation history recorded yet.");
         this.feed.append(empty);
+      } else if (runId) {
+        this.renderReplay(messages, data.turns || {});
       } else {
         for (const msg of messages) {
           this.appendTranscriptMessage(msg);
@@ -337,16 +373,57 @@ export class AgentTerminal {
         this.feed.append(node.el);
         this.itemNodes.set(id, node);
       }
-      this.historyLabel.textContent = messages.length > 0
-        ? `Showing latest ${messages.length} items (cap ${this.historyLimit})`
+      this.historyLabel.textContent = runId
+        ? `Run ${runId.slice(0, 8)} · page ${this.runCursors.length}`
+        : messages.length > 0
+        ? `Showing latest ${messages.length} items (cap ${limit})`
         : "No saved history yet";
-      this.moreButton.disabled = messages.length < this.historyLimit || this.historyLimit >= MAX_HISTORY_LIMIT;
-      if (this.autoScroll) this.scrollToBottom();
+      this.nextBeforeId = data.nextBeforeId || 0;
+      this.moreButton.textContent = runId ? "Older" : "Load more";
+      this.moreButton.disabled = runId ? !this.nextBeforeId : messages.length < limit || limit >= MAX_HISTORY_LIMIT;
+      this.newerButton.hidden = !runId;
+      this.newerButton.disabled = this.runCursors.length < 2;
+      if (runId) this.viewport.scrollTop = 0;
+      else if (this.autoScroll) this.scrollToBottom();
       this.error.textContent = "";
     } catch (err) {
       if (this.disposed || seq !== this.transcriptSeq) return;
       this.historyLabel.textContent = "History unavailable";
+      this.newerButton.disabled = this.runCursors.length < 2;
       this.error.textContent = err.message;
+    }
+  }
+
+  renderReplay(messages, timings) {
+    const groups = new Map();
+    for (const msg of messages) {
+      if (!msg.turnId) {
+        this.appendTranscriptMessage(msg);
+        continue;
+      }
+      let group = groups.get(msg.turnId);
+      if (!group) {
+        group = document.createElement("section");
+        group.className = "conv-replay-turn";
+        const heading = document.createElement("h4");
+        const timing = timings[msg.turnId] || {};
+        const start = formatTime(timing.startedAt);
+        const end = formatTime(timing.endedAt);
+        const seconds = (Date.parse(timing.endedAt) - Date.parse(timing.startedAt)) / 1000;
+        const label = [`Turn ${msg.turnId.slice(0, 8)}`];
+        if (start && end && seconds >= 0) label.push(`${start} to ${end} (${seconds.toFixed(1)} s)`);
+        else if (start) label.push(`Started ${start}`);
+        else if (end) label.push(`Ended ${end}`);
+        else label.push(`Recorded at ${formatTime(msg.createdAt)}`);
+        if (timing.status) label.push(timing.status);
+        heading.textContent = label.join(" · ");
+        group.append(heading);
+        this.feed.append(group);
+        groups.set(msg.turnId, group);
+      }
+      if (msg.kind !== "turnStarted" && msg.kind !== "turnCompleted") {
+        this.appendTranscriptMessage(msg, group);
+      }
     }
   }
 
@@ -366,7 +443,7 @@ export class AgentTerminal {
     }
   }
 
-  appendTranscriptMessage(msg) {
+  appendTranscriptMessage(msg, container = this.feed) {
     if (msg.itemId && this.itemNodes.has(msg.itemId)) return;
     if (!msg.itemId && msg.turnId) {
       const key = [msg.role, msg.kind, msg.turnId, msg.content ?? msg.data ?? ""].join("\u0000");
@@ -382,7 +459,7 @@ export class AgentTerminal {
         el.dataset.itemId = msg.itemId;
         this.itemNodes.set(msg.itemId, { el, live: false });
       }
-      this.feed.append(el);
+      container.append(el);
     } else if (msg.role === "assistant") {
       const node = msg.kind === "reasoning"
         ? this.buildThinkingBlock(msg.content ?? msg.data ?? "", ts, false)
@@ -391,14 +468,14 @@ export class AgentTerminal {
         node.el.dataset.itemId = msg.itemId;
         this.itemNodes.set(msg.itemId, node);
       }
-      this.feed.append(node.el);
+      container.append(node.el);
     } else if (msg.role === "tool") {
       const node = this.buildToolCard(msg.kind, meta, msg.content ?? msg.data ?? "", false);
       if (msg.itemId) {
         node.el.dataset.itemId = msg.itemId;
         this.itemNodes.set(msg.itemId, node);
       }
-      this.feed.append(node.el);
+      container.append(node.el);
     } else if (msg.role === "system") {
       const label = msg.kind === "instructionsSync" ? "Session instructions updated"
         : msg.kind === "contextCompaction" ? "Context compacted"
@@ -408,21 +485,21 @@ export class AgentTerminal {
         el.dataset.itemId = msg.itemId;
         this.itemNodes.set(msg.itemId, { el, live: false });
       }
-      this.feed.append(el);
+      container.append(el);
     } else if (msg.role === "error") {
       const el = this.buildErrorBanner(msg.content ?? msg.data ?? "", ts);
       if (msg.itemId) {
         el.dataset.itemId = msg.itemId;
         this.itemNodes.set(msg.itemId, { el, live: false });
       }
-      this.feed.append(el);
+      container.append(el);
     } else {
       const node = this.buildToolCard(msg.kind || msg.role || "event", meta, msg.content ?? msg.data ?? "", false);
       if (msg.itemId) {
         node.el.dataset.itemId = msg.itemId;
         this.itemNodes.set(msg.itemId, node);
       }
-      this.feed.append(node.el);
+      container.append(node.el);
     }
     this.trimFeed();
   }
@@ -570,13 +647,14 @@ export class AgentTerminal {
   }
 
   handleStreamEvent(msg) {
+    if (this.runSelect.value && msg.type !== "status") return;
     if (msg.type === "status") {
       const prevThread = this.threadId;
       this.activity = msg.activity || "";
       this.action = msg.action || "";
       if (msg.threadId) {
         this.threadId = msg.threadId;
-        this.threadEl.textContent = `thread ${this.threadId.slice(0, 12)}`;
+        if (!this.runSelect.value) this.threadEl.textContent = `thread ${this.threadId.slice(0, 12)}`;
       }
       if (msg.alive === false || this.activity !== "working" || (msg.threadId && prevThread && msg.threadId !== prevThread)) {
         this.settleLiveNodes();
@@ -793,7 +871,7 @@ export class AgentTerminal {
     this.stopPoll();
     this.setStatus(this.state.reason || "history", "");
     this.pollTimer = setInterval(() => {
-      if (!this.disposed) this.loadTranscript();
+      if (!this.disposed && !this.runSelect.value) this.loadTranscript();
     }, 5000);
   }
 

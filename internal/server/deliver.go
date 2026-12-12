@@ -24,7 +24,7 @@ type Deliverer struct {
 	Hub   *Hub
 	Log   *slog.Logger
 	// Send and Alive reach the agent's app-server; tests replace them.
-	Send  func(ctx context.Context, a model.Agent, text string) error
+	Send  func(ctx context.Context, a model.Agent, text string) (appserver.DeliveryMode, error)
 	Alive func(a model.Agent) bool
 	Now   func() time.Time
 	// CoalesceWindow batches messages arriving in a short burst into one
@@ -35,6 +35,71 @@ type Deliverer struct {
 	mu      sync.Mutex
 	workers map[string]context.CancelFunc
 	wg      sync.WaitGroup
+	statsMu sync.Mutex
+	stats   deliveryMetrics
+}
+
+type deliveryMetrics struct {
+	Batches        uint64  `json:"batches"`
+	Messages       uint64  `json:"messages"`
+	AvgBatchSize   float64 `json:"avgBatchSize"`
+	MaxBatchSize   int     `json:"maxBatchSize"`
+	Retries        uint64  `json:"retries"`
+	Failures       uint64  `json:"failures"`
+	TurnStarts     uint64  `json:"turnStarts"`
+	TurnSteers     uint64  `json:"turnSteers"`
+	SteerShare     float64 `json:"steerShare"`
+	LatencySamples uint64  `json:"latencySamples"`
+	LatencyAvgMs   float64 `json:"latencyAvgMs"`
+	LatencyTotalMs float64 `json:"latencyTotalMs"`
+	LatencyMaxMs   float64 `json:"latencyMaxMs"`
+}
+
+func (d *Deliverer) metrics() deliveryMetrics {
+	d.statsMu.Lock()
+	defer d.statsMu.Unlock()
+	out := d.stats
+	if out.Batches > 0 {
+		out.AvgBatchSize = float64(out.Messages) / float64(out.Batches)
+	}
+	if total := out.TurnStarts + out.TurnSteers; total > 0 {
+		out.SteerShare = float64(out.TurnSteers) / float64(total)
+	}
+	if out.LatencySamples > 0 {
+		out.LatencyAvgMs = out.LatencyTotalMs / float64(out.LatencySamples)
+	}
+	return out
+}
+
+func (d *Deliverer) recordDelivery(msgs []model.Message, mode appserver.DeliveryMode, retry bool, err error) {
+	now := d.Now()
+	d.statsMu.Lock()
+	defer d.statsMu.Unlock()
+	if retry {
+		d.stats.Retries++
+	}
+	if err != nil {
+		d.stats.Failures++
+		return
+	}
+	d.stats.Batches++
+	d.stats.Messages += uint64(len(msgs))
+	d.stats.MaxBatchSize = max(d.stats.MaxBatchSize, len(msgs))
+	switch mode {
+	case appserver.DeliveryStart:
+		d.stats.TurnStarts++
+	case appserver.DeliverySteer:
+		d.stats.TurnSteers++
+	}
+	for _, msg := range msgs {
+		sent, err := time.Parse(time.RFC3339Nano, msg.Timestamp)
+		if err == nil && !now.Before(sent) {
+			ms := float64(now.Sub(sent)) / float64(time.Millisecond)
+			d.stats.LatencySamples++
+			d.stats.LatencyTotalMs += ms
+			d.stats.LatencyMaxMs = max(d.stats.LatencyMaxMs, ms)
+		}
+	}
 }
 
 type deliveryState struct {
@@ -47,11 +112,11 @@ func NewDeliverer(st *store.Store, hub *Hub, mgr *appserver.Manager, log *slog.L
 		Store: st,
 		Hub:   hub,
 		Log:   log,
-		Send: func(ctx context.Context, a model.Agent, text string) error {
+		Send: func(ctx context.Context, a model.Agent, text string) (appserver.DeliveryMode, error) {
 			if mgr == nil {
-				return fmt.Errorf("app-server manager is not configured")
+				return "", fmt.Errorf("app-server manager is not configured")
 			}
-			return mgr.SendMessage(ctx, a.Team+"/"+a.Name, a.RunID, text)
+			return mgr.SendMessageWithMode(ctx, a.Team+"/"+a.Name, a.RunID, text)
 		},
 		Alive: func(a model.Agent) bool {
 			return mgr != nil && mgr.Alive(a.Team+"/"+a.Name, a.RunID)
@@ -210,7 +275,6 @@ func (d *Deliverer) deliver(ctx context.Context, run model.Agent, st *deliverySt
 		if left := st.retryAfter.Sub(now); left > 0 {
 			return left
 		}
-		st.retryAfter = time.Time{}
 	}
 	if d.CoalesceWindow > 0 {
 		if st.batchSince.IsZero() {
@@ -226,12 +290,14 @@ func (d *Deliverer) deliver(ctx context.Context, run model.Agent, st *deliverySt
 	}
 	var retry time.Duration
 	err = d.Store.ReceiveWith(ctx, a.Team, a.Name, "", 50, func(msgs []model.Message) error {
-		if err := d.Send(ctx, a, model.FormatMessages(a.Team, msgs)); err != nil {
+		mode, err := d.Send(ctx, a, model.FormatMessages(a.Team, msgs))
+		d.recordDelivery(msgs, mode, !st.retryAfter.IsZero(), err)
+		if err != nil {
 			backoff := d.RetryBackoff
 			if backoff <= 0 {
 				backoff = time.Second
 			}
-			st.retryAfter = now.Add(backoff)
+			st.retryAfter = d.Now().Add(backoff)
 			st.batchSince = time.Time{}
 			retry = backoff
 			return fmt.Errorf("deliver %d message(s): %w", len(msgs), err)

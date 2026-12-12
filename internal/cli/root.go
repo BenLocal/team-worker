@@ -72,6 +72,8 @@ func NewRoot(newClient func() *client.Client) *cobra.Command {
 		a.agentCmd(), a.boardCmd(), a.templateCmd(), a.launchCmd(), a.planCmd(), a.checkpointCmd(), a.costCmd())
 	root.AddCommand(a.profileCmd(), a.presetCmd())
 	root.AddCommand(a.harnessCmd())
+	root.AddCommand(a.scheduleCmd())
+	root.AddCommand(a.retroCmd())
 	root.AddCommand(a.configCmd())
 	root.AddCommand(a.memoryCmd(), a.workspaceCmd(), a.contextCmd(), a.runCmd(), a.eventCmd())
 	argsWithUsage(root)

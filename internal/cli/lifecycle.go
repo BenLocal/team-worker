@@ -211,13 +211,19 @@ func (a *app) agentScreenCmd() *cobra.Command {
 
 func (a *app) agentTranscriptCmd() *cobra.Command {
 	var limit int
-	var threadID string
+	var threadID, runID string
+	var beforeID int64
 	cmd := &cobra.Command{
 		Use:   "transcript TEAM NAME",
 		Short: "Print saved conversation history from the transcript database",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out, err := a.client().AgentTranscript(cmd.Context(), args[0], args[1], threadID, limit)
+			if beforeID < 0 {
+				return fmt.Errorf("--before-id must be positive")
+			}
+			out, err := a.client().AgentTranscriptPage(cmd.Context(), args[0], args[1], client.TranscriptQuery{
+				ThreadID: threadID, RunID: runID, BeforeID: beforeID, Limit: limit,
+			})
 			if err != nil {
 				return a.fail(err)
 			}
@@ -229,12 +235,17 @@ func (a *app) agentTranscriptCmd() *cobra.Command {
 				for _, m := range out.Messages {
 					fmt.Fprintf(w, "[%s] %s (%s): %s\n", m.CreatedAt, m.Role, m.Kind, strings.TrimSpace(m.Content))
 				}
+				if out.NextBeforeID > 0 {
+					fmt.Fprintf(w, "Older messages: --before-id %d\n", out.NextBeforeID)
+				}
 			})
 			return nil
 		},
 	}
 	cmd.Flags().IntVarP(&limit, "limit", "n", 50, "Maximum number of messages to show")
 	cmd.Flags().StringVar(&threadID, "thread", "", "Filter by Codex thread ID")
+	cmd.Flags().StringVar(&runID, "run", "", "Filter by team-worker run ID")
+	cmd.Flags().Int64Var(&beforeID, "before-id", 0, "Show messages older than this message ID")
 	return cmd
 }
 

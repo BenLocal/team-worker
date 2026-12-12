@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/benlocal/team-worker/internal/appserver"
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/store"
 )
@@ -54,11 +55,14 @@ func newDeliverFixture(t *testing.T) (*Deliverer, *store.Store, *deliverySink, *
 	now := time.Now().Add(time.Minute)
 	d := NewDeliverer(st, hub, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.CoalesceWindow = 0
-	d.Send = func(_ context.Context, _ model.Agent, text string) error {
+	d.Send = func(_ context.Context, a model.Agent, text string) (appserver.DeliveryMode, error) {
 		sink.mu.Lock()
 		defer sink.mu.Unlock()
 		sink.texts = append(sink.texts, text)
-		return nil
+		if a.Activity == model.ActivityWorking {
+			return appserver.DeliverySteer, nil
+		}
+		return appserver.DeliveryStart, nil
 	}
 	d.Alive = func(model.Agent) bool {
 		sink.mu.Lock()
@@ -324,6 +328,9 @@ func TestDeliverSteersWorkingOnlyForUrgentMessagesAndSkipsBlocked(t *testing.T) 
 	if got := sink.sent(); len(got) != 3 || !strings.Contains(got[2], "stop deployment") {
 		t.Fatalf("operator message should steer working agent: %q", got)
 	}
+	if got := d.metrics(); got.TurnSteers != 3 || got.TurnStarts != 0 || got.MaxBatchSize != 2 {
+		t.Fatalf("steering metrics: %+v", got)
+	}
 }
 
 func TestDeliverBacksOffAndKeepsOrderWhenSendFails(t *testing.T) {
@@ -332,7 +339,9 @@ func TestDeliverBacksOffAndKeepsOrderWhenSendFails(t *testing.T) {
 	sendMsg(t, st, "leader", "first")
 	sendMsg(t, st, "bob", "second")
 	sendFn := d.Send
-	d.Send = func(context.Context, model.Agent, string) error { return errors.New("app-server went away") }
+	d.Send = func(context.Context, model.Agent, string) (appserver.DeliveryMode, error) {
+		return "", errors.New("app-server went away")
+	}
 	var state deliveryState
 
 	if retry := d.deliver(ctx, alice(t, st), &state); retry != d.RetryBackoff {
@@ -359,5 +368,10 @@ func TestDeliverBacksOffAndKeepsOrderWhenSendFails(t *testing.T) {
 	first, second, third := strings.Index(got[0], "first"), strings.Index(got[0], "second"), strings.Index(got[0], "third")
 	if first < 0 || first > second || second > third {
 		t.Fatalf("messages out of order: %q", got[0])
+	}
+	if got := d.metrics(); got.Batches != 1 || got.Messages != 3 || got.Retries != 1 || got.Failures != 1 ||
+		got.TurnStarts != 1 || got.TurnSteers != 0 || got.MaxBatchSize != 3 || got.LatencySamples != 3 ||
+		got.LatencyMaxMs < 1000 || got.LatencyTotalMs < 3*got.LatencyMaxMs/2 {
+		t.Fatalf("retry and delivery metrics: %+v", got)
 	}
 }

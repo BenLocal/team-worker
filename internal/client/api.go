@@ -158,11 +158,15 @@ func (c *Client) MessageLog(ctx context.Context, team string, limit int, from st
 // Agents, sessions, protocol & transcripts.
 
 type AgentTranscriptResult struct {
-	Team     string               `json:"team"`
-	Agent    string               `json:"agent"`
-	Sessions []transcript.Session `json:"sessions"`
-	Messages []transcript.Message `json:"messages"`
+	Team         string                           `json:"team"`
+	Agent        string                           `json:"agent"`
+	Sessions     []transcript.Session             `json:"sessions"`
+	Messages     []transcript.Message             `json:"messages"`
+	NextBeforeID int64                            `json:"nextBeforeId,omitempty"`
+	Turns        map[string]transcript.TurnTiming `json:"turns,omitempty"`
 }
+
+type TranscriptQuery = transcript.MessageFilter
 
 func (c *Client) RegisterAgent(ctx context.Context, a model.Agent) (model.Agent, error) {
 	return doJSON[model.Agent](c, ctx, http.MethodPost, teamPath(a.Team, "agents"), nil, a)
@@ -217,11 +221,19 @@ func (c *Client) AgentProtocol(ctx context.Context, team, name string, in *model
 	return doJSON[model.ProtocolContext](c, ctx, method, teamPath(team, "agents", name, "protocol"), nil, in)
 }
 func (c *Client) AgentTranscript(ctx context.Context, team, name, threadID string, limit int) (AgentTranscriptResult, error) {
+	return c.AgentTranscriptPage(ctx, team, name, transcript.MessageFilter{ThreadID: threadID, Limit: limit})
+}
+func (c *Client) AgentTranscriptPage(ctx context.Context, team, name string, filter TranscriptQuery) (AgentTranscriptResult, error) {
 	limitStr := ""
-	if limit > 0 {
-		limitStr = strconv.Itoa(limit)
+	if filter.Limit > 0 {
+		limitStr = strconv.Itoa(filter.Limit)
 	}
-	return doJSON[AgentTranscriptResult](c, ctx, http.MethodGet, teamPath(team, "agents", name, "transcript"), nonEmptyQuery("thread_id", threadID, "limit", limitStr), nil)
+	before := ""
+	if filter.BeforeID > 0 {
+		before = strconv.FormatInt(filter.BeforeID, 10)
+	}
+	q := nonEmptyQuery("thread_id", filter.ThreadID, "run_id", filter.RunID, "limit", limitStr, "before_id", before)
+	return doJSON[AgentTranscriptResult](c, ctx, http.MethodGet, teamPath(team, "agents", name, "transcript"), q, nil)
 }
 func (c *Client) GetSession(ctx context.Context, team, name, user string) (model.Session, error) {
 	return doJSON[model.Session](c, ctx, http.MethodGet, teamPath(team, "sessions", name), url.Values{"user": {user}}, nil)

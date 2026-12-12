@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -132,7 +133,7 @@ func (a *app) taskGetCmd() *cobra.Command {
 
 func (a *app) taskUpdateCmd() *cobra.Command {
 	var status, owner, subject, description, priority, addBlocks, addBlockedBy, removeBlockedBy string
-	var result, verification, kind, parent, supersededBy string
+	var result, verification, kind, parent, supersededBy, fallbackOwner string
 	var artifacts []string
 	var force bool
 	cmd := &cobra.Command{
@@ -145,7 +146,11 @@ func (a *app) taskUpdateCmd() *cobra.Command {
 				AddBlockedBy:    splitList(addBlockedBy),
 				RemoveBlockedBy: splitList(removeBlockedBy),
 				Caller:          config.IdentityFromEnv().AgentName,
+				ReporterRunID:   os.Getenv("TEAM_WORKER_RUN_ID"),
 				Force:           force,
+			}
+			if cmd.Flags().Changed("fallback-owner") {
+				in.Metadata = map[string]any{"fallback_owner": fallbackOwner}
 			}
 			if cmd.Flags().Changed("kind") {
 				in.Kind = &kind
@@ -202,6 +207,7 @@ func (a *app) taskUpdateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&supersededBy, "superseded-by", "", "Replacement task ID; closes this round without passing its acceptance")
 	cmd.Flags().StringVarP(&status, "status", "s", "", "New status: pending, in_progress, completed, blocked, superseded")
 	ownerFlags(cmd, &owner, "New owner")
+	cmd.Flags().StringVar(&fallbackOwner, "fallback-owner", "", "Allow one automatic reassignment of this unclaimed task after unanswered reminders (empty clears)")
 	cmd.Flags().StringVar(&subject, "subject", "", "New subject")
 	cmd.Flags().StringVarP(&description, "description", "d", "", "New description")
 	cmd.Flags().StringVarP(&priority, "priority", "p", "", "New priority: low, medium, high, urgent")

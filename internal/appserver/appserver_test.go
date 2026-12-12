@@ -192,8 +192,8 @@ func TestManagerLifecycleAndStreaming(t *testing.T) {
 	}
 	defer cancel()
 
-	if err := mgr.SendMessage(context.Background(), "demo/alice", "run-1", "stay-busy"); err != nil {
-		t.Fatalf("SendMessage busy failed: %v", err)
+	if mode, err := mgr.SendMessageWithMode(context.Background(), "demo/alice", "run-1", "stay-busy"); err != nil || mode != DeliveryStart {
+		t.Fatalf("SendMessage to idle turn: %q, %v", mode, err)
 	}
 	// Wait for working state.
 	deadline = time.Now().Add(2 * time.Second)
@@ -203,8 +203,8 @@ func TestManagerLifecycleAndStreaming(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := mgr.SendMessage(context.Background(), "demo/alice", "run-1", "nudge-now"); err != nil {
-		t.Fatalf("SendMessage steer failed: %v", err)
+	if mode, err := mgr.SendMessageWithMode(context.Background(), "demo/alice", "run-1", "nudge-now"); err != nil || mode != DeliverySteer {
+		t.Fatalf("SendMessage to busy turn: %q, %v", mode, err)
 	}
 
 	var gotSteered bool

@@ -32,7 +32,7 @@ team-worker board serve ──> internal/board (同一看板的独立进程，�
 | `internal/model` | 共享数据类型与枚举校验，JSON 字段名沿用 ClawTeam | 标准库 | 其他 internal 包 |
 | `internal/config` | 数据目录、socket 路径、`TEAM_WORKER_*` 环境变量与身份 | 标准库 | 其他 internal 包 |
 | `internal/store` | 全部状态与业务规则（依赖解锁、任务锁、收件箱消费），事务内完成 | `model` | `server`、`client`、`cli` |
-| `internal/server` | 把 store 暴露成 JSON API，长轮询，服务生命周期；在本机管理 app-server 实例、停止成员、读实时流与对话库、热同步提示词、投递消息、调度 harness | `store`、`model`、`config`、`client`、`runner`、`board`、`agent`、`profile`、`proc`、`appserver`、`transcript`、`usage` | `cli` |
+| `internal/server` | 把 store 暴露成 JSON API，管理 daemon 生命周期、app-server 消息投递、周期计划与 harness | `store`、`model`、`config`、`client`、`runner`、`board`、`agent`、`profile`、`proc`、`appserver`、`transcript`、`usage` | `cli` |
 | `internal/runner` | 在 daemon 所在机器上启动成员：spawn、resume、launch、harness 调度、profile test、记忆反思、渲染成员 session 提示词；经进程内的 LocalClient 调用自己的 API | `client`、`spawn`、`proc`、`appserver`、`transcript`、`agent`、`harness`、`profile`、`templates`、`config`、`model`、`store`（仅复用 `*Input` 类型和 ID 生成） | `cli`、`store` 的读写方法 |
 | `internal/client` | socket / 远程 HTTP 客户端；仅 socket 模式自动拉起服务 | `model`、`config`、`transcript`、`store`（仅复用 `*Input` / `TaskFilter` 类型） | `server`、`cli` |
 | `internal/appserver` | 管理每个成员独立的 `codex app-server --listen stdio://` 进程：JSON-RPC 握手、`thread/start` / `thread/resume`、`turn/start` / `turn/steer` / `turn/interrupt`、热同步 `developerInstructions`、实时输出流广播 | `sysproc`、`transcript`、标准库 | `store`、`server`、`cli`、`client` |
@@ -82,6 +82,8 @@ team-worker board serve ──> internal/board (同一看板的独立进程，�
 2. `server.receive` 先取 `hub.Changed()` 再读库，避免读和等之间的写入被漏掉；没消息就阻塞到下次写入或超时（上限 `MaxWait` 60s）。
 3. `store.Receive` 在一个事务里读出并删除消息，保证只投递一次。
 
+运行中的成员通常结束当前 turn 后等待 daemon 推送。写入收件箱后，Hub 唤醒投递协程，daemon 短暂合批后向该成员的 app-server 发起下一轮，或通过 `turn/steer` 投递紧急消息。daemon 每 30 秒补扫运行实例。 [投递链路](../agent-messaging-flow.md)
+
 ## 五、数据流与存储
 
 - 权威数据源：`<数据目录>/team-worker.db`，只有 `team-workerd` 写。团队模板是 `~/.team-worker/templates/*.toml` 文件，不进数据库。表：`teams`、`members`、`tasks`、`task_deps`、`messages`、`events`、`agents`、`sessions`、`settings`、`workspaces`、`snapshots`、`event_hooks`、`event_outbox`、`decision_requests`、`checkpoints` 等。`snapshots` 不引用 `teams`，团队删除后快照仍在；恢复时整行更新 `teams`（不删除重建，避免级联删掉进程记录、worktree 和 harness 运行），其余各表按团队先删后写，只写当前表结构里有的列。
@@ -91,6 +93,9 @@ team-worker board serve ──> internal/board (同一看板的独立进程，�
 - 通知：没有消息队列；`Hub` 是进程内「关闭旧 channel、换新 channel」的广播。
 - 任务阶段与交接：`tasks.tracking` JSON 保存 kind、父目标、接替任务及追加式阶段报告，随任务行一起快照。store 批量读取关联检查点的当前状态，详情和看板不保存一份过时状态；交接在同一事务中取消旧检查点、释放旧锁并把未完成依赖转到接替任务，不产生 TaskCompleted 事件。命令与统计语义见 [任务阶段与交接](../task-progress.md)。
 - 单次检查点：`store` 保存任务关联、状态、截止时间和结果，状态变更与 inbox 通知在同一事务完成；daemon 启动时及每秒扫描到期记录，空扫描不触发 Hub。负责人必须显式接手和回报，通知消费不等于执行。任务改派或完成时取消未结束检查点；超时告警先到 Leader，再到 operator。检查点随团队快照保存和恢复。接口及交接行为见 [单次检查点](../checkpoints.md)。
+- 周期计划用 `schedules` 保存 cron、时区、档期和租约。建任务或写收件箱与档期推进同事务提交。运行 profile 和复盘期间由 daemon 续租，退出后由过期租约触发接管。周期计划独立于团队快照回滚。 [周期计划操作](../schedules.md)
+- 对话库按成员和 run 保存对话与轮次边界。回放用 run ID 过滤，最近 5 个 run 的消息受清理保护，即使成员跨 run 续接同一 thread。 [回放 API](../reference.md#run-回放)
+- 任务更新与 run/turn 归因在主库同事务写入，app-server 的 token 用量增量及 run 退出摘要保存在对话库。周期计划生成日报，主库保存已发布结果与变更验证状态，文件可重建，收件箱通知按日期只投递一次。 [团队复盘](../retro.md)
 - 事件 hook：store 的写操作在同一个事务里调用 `s.emit`，把事件写进 `event_outbox`（只在有匹配的 `event_hooks` 时写，没有外键，团队删除时的 `TeamShutdown` 也能留下）。daemon 的 `HookRunner`（`internal/server/eventhooks.go`）在每次写入后被 `Hub` 唤醒，按顺序执行匹配的 shell hook，执行完再删除事件；删除不触发 `OnChange`，不会自己唤醒自己。新增事件类型：在 `model.EventTypes` 登记，在对应的 store 写操作里 `emit`。
 - 历史表兼容：早先的请示审批入口与 AI 自动审核已移除，旧迁移创建的 `decision_requests` 表及 `teams.auto_review*` 列保留在库中不再使用（遵守迁移只追加不修改原则）。
 
@@ -124,6 +129,6 @@ Web 与 CLI HTTP 共用 SQLite `settings` 中的访问 Key；daemon 启动时生
 
 `runner.Spawn` 在启动及恢复时通过本地 API 取得最新个人上下文；CLI hooks 在恢复、压缩及工具或轮次边界重新读取更新。daemon 检查外部编辑并归档版本，唤醒等待变化的 hook，不向终端粘贴文档更新。无 hooks 的执行器在启动、恢复或显式读取时更新。提供清单、确认读取和实际行为验证是不同的证据。
 
-复盘调度和手动复盘共用独立批处理执行器，复用运行 profile 与适配器，生成候选 JSON。文件模块校验目标、证据和基础哈希后应用。自动调度和自动应用分别显式启用；自动应用要求成员已停止，并与该成员的 runner 启动互斥。调度配置、证据游标、候选和失败状态都保存在个人资料目录中，不增加数据库表。具体操作和限制见 `docs/agent-memory.md`。
+复盘调度和手动复盘共用批处理执行器，按运行 profile 组装 Codex exec 命令并生成候选 JSON。文件模块校验目标、证据和基础哈希后应用。成员自带的自动调度和自动应用分别显式启用，自动应用要求成员已停止，并与该成员的 runner 启动互斥。成员的复盘配置、证据游标、候选和失败状态保存在个人资料目录中。 [复盘操作](../agent-memory.md)
 
 运行中协议更新：`spawn` 给嵌入的协作模板计算版本；`runner` 导出同一角色提示词的渲染入口，`server` 组合当前团队和个人指令，提供 protocol 读取与确认 API。`store` 将版本与 offered/read/acked 时间保存在 Agent 的当前 Run 上；daemon 启动时按版本通过现有收件箱投递更新，事务保证重启不重复通知，不重启成员。成员任务去向由 `model.SummarizeMemberWork` 从看板已批量读取的任务汇总，独立于进程存活和 hook 活动。

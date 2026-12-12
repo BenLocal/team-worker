@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"os/exec"
@@ -306,14 +307,27 @@ func (m *Manager) Close() {
 
 // SendMessage sends text to an agent's active app-server thread.
 func (m *Manager) SendMessage(ctx context.Context, key, runID, text string) error {
+	_, err := m.SendMessageWithMode(ctx, key, runID, text)
+	return err
+}
+
+type DeliveryMode string
+
+const (
+	DeliveryStart DeliveryMode = "turn/start"
+	DeliverySteer DeliveryMode = "turn/steer"
+)
+
+// SendMessageWithMode reports which RPC accepted the message.
+func (m *Manager) SendMessageWithMode(ctx context.Context, key, runID, text string) (DeliveryMode, error) {
 	inst, ok := m.Get(key)
 	if !ok {
-		return fmt.Errorf("agent %q has no active app-server", key)
+		return "", fmt.Errorf("agent %q has no active app-server", key)
 	}
 	if runID != "" && inst.runID != runID {
-		return fmt.Errorf("agent %q run id changed", key)
+		return "", fmt.Errorf("agent %q run id changed", key)
 	}
-	return inst.SendMessage(ctx, text)
+	return inst.sendMessage(ctx, text)
 }
 
 // Interrupt cancels the agent's currently running turn, if any.
@@ -395,6 +409,7 @@ type Instance struct {
 	mu                  sync.Mutex
 	threadID            string
 	activeTurnID        string
+	previousUsage       *usageCounts // written by the notification reader
 	completedTurns      map[string]struct{}
 	activity            string
 	action              string
@@ -448,6 +463,16 @@ func (i *Instance) Status() StatusSnapshot {
 		ThreadID: i.threadID,
 		PID:      i.pid,
 	}
+}
+
+// ActiveTurn returns the in-flight turn if the caller is still on this run.
+func (i *Instance) ActiveTurn() string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if !i.Alive() {
+		return ""
+	}
+	return i.activeTurnID
 }
 
 func (i *Instance) handshake(ctx context.Context, cfg StartConfig, modelName string) error {
@@ -613,8 +638,13 @@ func (i *Instance) applyInstructions(ctx context.Context) error {
 // SendMessage submits text to the thread. If a turn is currently running, it
 // tries turn/steer first and falls back to turn/start if the turn just ended.
 func (i *Instance) SendMessage(ctx context.Context, text string) error {
+	_, err := i.sendMessage(ctx, text)
+	return err
+}
+
+func (i *Instance) sendMessage(ctx context.Context, text string) (DeliveryMode, error) {
 	if !i.Alive() {
-		return errors.New("codex app-server is not running")
+		return "", errors.New("codex app-server is not running")
 	}
 	// Bound the whole send (steer plus a possible turn/start fallback) so a
 	// hung app-server cannot block callers such as the deliverer or nudger.
@@ -625,7 +655,7 @@ func (i *Instance) SendMessage(ctx context.Context, text string) error {
 	turnID := i.activeTurnID
 	i.mu.Unlock()
 	if threadID == "" {
-		return errors.New("codex app-server thread is not initialized")
+		return "", errors.New("codex app-server thread is not initialized")
 	}
 	input := []map[string]string{{"type": "text", "text": text}}
 
@@ -649,10 +679,10 @@ func (i *Instance) SendMessage(ctx context.Context, text string) error {
 			i.recordMessage(transcript.Message{
 				ThreadID: threadID, TurnID: turnID, Role: "user", Kind: "steer", Content: text,
 			})
-			return nil
+			return DeliverySteer, nil
 		}
 		if ctx.Err() != nil {
-			return err
+			return "", err
 		}
 		// If the turn finished right before steer landed, fall through to turn/start.
 	}
@@ -666,7 +696,7 @@ func (i *Instance) SendMessage(ctx context.Context, text string) error {
 		"threadId": threadID,
 		"input":    input,
 	}, &resp); err != nil {
-		return err
+		return "", err
 	}
 	i.broadcast(Event{
 		Type:      "message",
@@ -683,7 +713,7 @@ func (i *Instance) SendMessage(ctx context.Context, text string) error {
 	if resp.Turn.ID != "" {
 		i.setTurnStarted(resp.Turn.ID)
 	}
-	return nil
+	return DeliveryStart, nil
 }
 
 // Interrupt cancels the active turn if one is in progress.
@@ -1009,7 +1039,9 @@ func (i *Instance) waitLoop() {
 		_ = lf.Close()
 	}
 	if i.transcripts != nil {
-		_ = i.transcripts.EndSession(context.Background(), i.team, i.agent, i.runID)
+		if err := i.transcripts.EndSession(context.Background(), i.team, i.agent, i.runID); err != nil {
+			slog.Warn("finalize run transcript", "team", i.team, "agent", i.agent, "err", err)
+		}
 	}
 
 	i.mgr.mu.Lock()
@@ -1050,6 +1082,8 @@ func (i *Instance) handleServerRequest(msg rpcMessage) {
 
 func (i *Instance) handleNotification(msg rpcMessage) {
 	switch msg.Method {
+	case "thread/tokenUsage/updated":
+		i.recordTurnUsage(msg.Params)
 	case "turn/started":
 		var p struct {
 			Turn struct {
@@ -1057,6 +1091,9 @@ func (i *Instance) handleNotification(msg rpcMessage) {
 			} `json:"turn"`
 		}
 		if json.Unmarshal(msg.Params, &p) == nil {
+			if p.Turn.ID != "" {
+				i.recordMessage(transcript.Message{TurnID: p.Turn.ID, Role: "system", Kind: "turnStarted"})
+			}
 			i.setTurnStarted(p.Turn.ID)
 		}
 	case "turn/completed":
@@ -1067,6 +1104,9 @@ func (i *Instance) handleNotification(msg rpcMessage) {
 			} `json:"turn"`
 		}
 		if json.Unmarshal(msg.Params, &p) == nil {
+			if p.Turn.ID != "" {
+				i.recordMessage(transcript.Message{TurnID: p.Turn.ID, Role: "system", Kind: "turnCompleted", Content: p.Turn.Status})
+			}
 			i.setTurnCompleted(p.Turn.ID, p.Turn.Status)
 		}
 	case "item/agentMessage/delta":
@@ -1135,6 +1175,11 @@ func (i *Instance) handleNotification(msg rpcMessage) {
 		if json.Unmarshal(msg.Params, &p) == nil {
 			if action := describeItemAction(p.Item.Type, p.Item.Command, p.Item.Tool); action != "" {
 				i.setAction(action)
+			}
+			switch p.Item.Type {
+			case "commandExecution", "mcpToolCall", "fileChange", "webSearch", "dynamicToolCall",
+				"collabAgentToolCall", "functionCallOutput", "imageView", "imageGeneration", "subAgentActivity":
+				i.recordMessage(transcript.Message{TurnID: p.TurnID, ItemID: p.Item.ID, Role: "system", Kind: "toolStarted"})
 			}
 			switch p.Item.Type {
 			case "commandExecution":

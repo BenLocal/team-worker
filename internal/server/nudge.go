@@ -40,6 +40,7 @@ type nudgeState struct {
 	stallTasks      string
 	stallNudges     int
 	stallAt         time.Time
+	firstStallNudge time.Time
 	stallReported   bool
 	blockedSince    time.Time
 	blockedReported bool
@@ -195,8 +196,26 @@ func (n *Nudger) checkStall(ctx context.Context, a model.Agent, st *nudgeState, 
 			return
 		}
 		n.Log.Info("reminded stalled agent", "team", a.Team, "agent", a.Name, "tasks", st.stallTasks)
+		if st.stallNudges == 0 {
+			st.firstStallNudge = now
+		}
 		st.stallNudges, st.stallAt = st.stallNudges+1, now
+		n.recordNudge(ctx, a, "stall_reminder", ids)
 		return
+	}
+	var eligible []string
+	for _, task := range tasks {
+		if fallback, ok := task.Metadata["fallback_owner"].(string); ok && fallback != "" {
+			eligible = append(eligible, task.ID)
+		}
+	}
+	if len(eligible) > 0 && !st.firstStallNudge.IsZero() {
+		reassigned, err := n.Store.ReassignStalledPending(ctx, a, eligible, st.firstStallNudge)
+		if err != nil {
+			n.Log.Warn("reassign stalled pending task", "team", a.Team, "agent", a.Name, "err", err)
+		} else if len(reassigned) > 0 {
+			taskList += ". Reassigned to configured fallback owners: " + strings.Join(reassigned, ", ")
+		}
 	}
 	content := fmt.Sprintf("%s has sat idle for %s with open execution task(s) %s and did not react "+
 		"to %d reminders. Check it with `team-worker agent screen %s %s`, then message it or reassign the task.",
@@ -207,6 +226,7 @@ func (n *Nudger) checkStall(ctx context.Context, a model.Agent, st *nudgeState, 
 	}
 	n.Log.Info("reported stalled agent to the leader", "team", a.Team, "agent", a.Name, "tasks", st.stallTasks)
 	st.stallReported = true
+	n.recordNudge(ctx, a, "stall_escalation", ids)
 }
 
 func (n *Nudger) checkCoordination(ctx context.Context, a model.Agent, st *nudgeState, now time.Time) {
@@ -277,6 +297,7 @@ func (n *Nudger) checkCoordination(ctx context.Context, a model.Agent, st *nudge
 		}
 		st.stallNudges = 1
 		st.stallAt = now
+		n.recordNudge(ctx, a, "coordination_reminder", nil)
 		return
 	}
 	if now.Sub(st.stallAt) < n.StallRepeat {
@@ -288,6 +309,7 @@ func (n *Nudger) checkCoordination(ctx context.Context, a model.Agent, st *nudge
 		return
 	}
 	st.stallReported = true
+	n.recordNudge(ctx, a, "coordination_escalation", nil)
 }
 
 func (n *Nudger) checkBlocked(ctx context.Context, a model.Agent, st *nudgeState, now time.Time) {
@@ -311,6 +333,7 @@ func (n *Nudger) checkBlocked(ctx context.Context, a model.Agent, st *nudgeState
 		}
 		n.Log.Info("reported blocked leader to operator", "team", a.Team, "agent", a.Name)
 		st.blockedReported = true
+		n.recordNudge(ctx, a, "blocked_escalation", nil)
 		return
 	}
 	content := fmt.Sprintf("%s has been blocked on a question or permission request for %s. Look at it with "+
@@ -322,4 +345,11 @@ func (n *Nudger) checkBlocked(ctx context.Context, a model.Agent, st *nudgeState
 	}
 	n.Log.Info("reported blocked agent to the leader", "team", a.Team, "agent", a.Name)
 	st.blockedReported = true
+	n.recordNudge(ctx, a, "blocked_escalation", nil)
+}
+
+func (n *Nudger) recordNudge(ctx context.Context, a model.Agent, kind string, tasks []string) {
+	if err := n.Store.RecordNudge(ctx, a, kind, tasks); err != nil {
+		n.Log.Warn("record nudge for retro", "team", a.Team, "agent", a.Name, "err", err)
+	}
 }

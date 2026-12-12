@@ -75,15 +75,23 @@ func (s *Server) agentScreen(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) agentTranscript(w http.ResponseWriter, r *http.Request) {
 	team, name := r.PathValue("team"), r.PathValue("name")
-	threadID := r.URL.Query().Get("thread_id")
-	limit := 0
-	if raw := r.URL.Query().Get("limit"); raw != "" {
+	query := r.URL.Query()
+	filter := transcript.MessageFilter{ThreadID: query.Get("thread_id"), RunID: query.Get("run_id")}
+	if raw := query.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 0 {
 			writeError(w, http.StatusBadRequest, "limit must be a non-negative integer")
 			return
 		}
-		limit = n
+		filter.Limit = n
+	}
+	if raw := query.Get("before_id"); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n <= 0 {
+			writeError(w, http.StatusBadRequest, "before_id must be a positive integer")
+			return
+		}
+		filter.BeforeID = n
 	}
 	if s.transcripts == nil {
 		respond(w, map[string]any{"team": team, "agent": name, "sessions": []transcript.Session{}, "messages": []transcript.Message{}}, nil)
@@ -94,12 +102,24 @@ func (s *Server) agentTranscript(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	messages, err := s.transcripts.ListMessages(r.Context(), team, name, threadID, limit)
+	messages, cursor, err := s.transcripts.ReadMessages(r.Context(), team, name, filter)
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
-	respond(w, map[string]any{"team": team, "agent": name, "sessions": sessions, "messages": messages}, nil)
+	out := map[string]any{"team": team, "agent": name, "sessions": sessions, "messages": messages}
+	if filter.RunID != "" {
+		turns, err := s.transcripts.TurnTimings(r.Context(), team, name, filter.RunID, messages)
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		out["turns"] = turns
+	}
+	if cursor > 0 && (filter.RunID != "" || filter.BeforeID > 0) {
+		out["nextBeforeId"] = cursor
+	}
+	respond(w, out, nil)
 }
 
 // syncCosts records the token totals of the team's agents' native sessions,

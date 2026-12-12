@@ -23,6 +23,7 @@
 | 数据库驱动 | `modernc.org/sqlite`（纯 Go，免 cgo） | v1.60.1 | 通过 `database/sql` 使用 |
 | 数据库 | SQLite，WAL 模式（主库 `team-worker.db` + 独立对话库 `transcripts.db`） | — | 对话记录由 `internal/transcript` 单独落库 |
 | 数据库迁移 | `github.com/pressly/goose/v3` | v3.29.0 | SQL 文件用 `go:embed` 内置，启动时执行 |
+| 周期计划 | `github.com/robfig/cron/v3` | v3.0.1 | 解析 cron 和计算下次触发时间，计划及执行状态存于 SQLite |
 | 日志 | 标准库 `log/slog` | — | 仅服务端 |
 | Web 看板 | Vite + 原生 JS，实时输出流走 `coder/websocket` 订阅 `appserver.Manager`；服务端 `net/http` + `embed` | — | 源码在 `internal/board/web`，构建产物嵌入二进制、不入库 |
 | 构建工具 | `make` + `go` | — | |

@@ -29,6 +29,16 @@ type CreateTaskInput struct {
 }
 
 func (s *Store) CreateTask(ctx context.Context, team string, in CreateTaskInput) (model.Task, error) {
+	var task model.Task
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		var err error
+		task, err = s.createTask(ctx, tx, team, in)
+		return err
+	})
+	return task, err
+}
+
+func (s *Store) createTask(ctx context.Context, tx *sql.Tx, team string, in CreateTaskInput) (model.Task, error) {
 	if in.Subject == "" {
 		return model.Task{}, invalidf("Task subject must not be empty")
 	}
@@ -56,33 +66,30 @@ func (s *Store) CreateTask(ctx context.Context, team string, in CreateTaskInput)
 	if t.Metadata == nil {
 		t.Metadata = map[string]any{}
 	}
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := requireTeam(ctx, tx, team); err != nil {
-			return err
-		}
-		open, err := openBlockers(ctx, tx, team, t.BlockedBy)
-		if err != nil {
-			return err
-		}
-		t.BlockedBy = open
-		if len(t.BlockedBy) > 0 {
-			t.Status = model.StatusBlocked
-		}
-		if err := checkDeps(ctx, tx, team, t.ID, t.BlockedBy); err != nil {
-			return err
-		}
-		if err := validateTaskTracking(ctx, tx, team, t, false); err != nil {
-			return err
-		}
-		if err := insertTask(ctx, tx, team, t); err != nil {
-			return err
-		}
-		if err := addDeps(ctx, tx, team, t.ID, t.BlockedBy); err != nil {
-			return err
-		}
-		return s.emit(ctx, tx, team, "TaskCreated", map[string]any{"task_id": t.ID, "subject": t.Subject, "owner": t.Owner})
-	})
-	return t, err
+	if err := requireTeam(ctx, tx, team); err != nil {
+		return t, err
+	}
+	open, err := openBlockers(ctx, tx, team, t.BlockedBy)
+	if err != nil {
+		return t, err
+	}
+	t.BlockedBy = open
+	if len(t.BlockedBy) > 0 {
+		t.Status = model.StatusBlocked
+	}
+	if err := checkDeps(ctx, tx, team, t.ID, t.BlockedBy); err != nil {
+		return t, err
+	}
+	if err := validateTaskTracking(ctx, tx, team, t, false); err != nil {
+		return t, err
+	}
+	if err := insertTask(ctx, tx, team, t); err != nil {
+		return t, err
+	}
+	if err := addDeps(ctx, tx, team, t.ID, t.BlockedBy); err != nil {
+		return t, err
+	}
+	return t, s.emit(ctx, tx, team, "TaskCreated", map[string]any{"task_id": t.ID, "subject": t.Subject, "owner": t.Owner})
 }
 
 func (s *Store) GetTask(ctx context.Context, team, id string) (model.Task, error) {
@@ -156,13 +163,23 @@ type UpdateTaskInput struct {
 	RemoveBlockedBy []string       `json:"removeBlockedBy,omitempty"`
 	Metadata        map[string]any `json:"metadata,omitempty"`
 	// Caller is the agent making the change; it takes the lock when starting a task.
-	Caller string `json:"caller,omitempty"`
-	Force  bool   `json:"force,omitempty"`
+	Caller        string `json:"caller,omitempty"`
+	ReporterRunID string `json:"reporterRunId,omitempty"`
+	retroTurn     string
+	Force         bool `json:"force,omitempty"`
+}
+
+// WithTurn associates an update with a turn observed by the daemon.
+func (in UpdateTaskInput) WithTurn(turn string) UpdateTaskInput {
+	in.retroTurn = turn
+	return in
 }
 
 // UpdateTask applies a partial update. Completing a task unblocks its
 // dependents in the same transaction.
 func (s *Store) UpdateTask(ctx context.Context, team, id string, in UpdateTaskInput) (model.Task, error) {
+	runID, turnID := in.ReporterRunID, in.retroTurn
+	in.ReporterRunID, in.retroTurn = "", ""
 	if in.Status != nil {
 		if _, err := model.ParseTaskStatus(string(*in.Status)); err != nil {
 			return model.Task{}, invalidf("%s", err)
@@ -219,7 +236,13 @@ func (s *Store) UpdateTask(ctx context.Context, team, id string, in UpdateTaskIn
 			if err != nil || reflect.DeepEqual(previous, t.Acceptance) {
 				return err
 			}
-			return saveTask(ctx, tx, team, t)
+			if err := saveTask(ctx, tx, team, t); err != nil {
+				return err
+			}
+			if in.Acceptance.Report != nil && in.Acceptance.Report.Outcome == "failed" {
+				return s.retroEvent(ctx, tx, team, "retro-acceptance-failed", map[string]string{"taskId": id})
+			}
+			return nil
 		}
 		oldStatus := t.Status
 		oldKind := t.Kind
@@ -227,6 +250,7 @@ func (s *Store) UpdateTask(ctx context.Context, team, id string, in UpdateTaskIn
 			return conflictf("Completed tasks cannot be superseded")
 		}
 		oldOwner := t.Owner
+		oldHolder := t.LockedBy
 		if t.Status == model.StatusSuperseded && supersessionRetry(t, in) {
 			return nil
 		}
@@ -391,6 +415,18 @@ func (s *Store) UpdateTask(ctx context.Context, team, id string, in UpdateTaskIn
 
 		if err := saveTask(ctx, tx, team, t); err != nil {
 			return err
+		}
+		if t.Kind != "goal" && turnID != "" && (in.Caller == oldOwner || in.Caller == oldHolder || in.Caller == t.LockedBy) {
+			if err := recordTaskTurn(ctx, tx, team, t.ID, in.Caller, runID, turnID, now); err != nil {
+				return err
+			}
+		}
+		if oldStatus != t.Status && t.Kind != "goal" {
+			if err := s.retroEvent(ctx, tx, team, "retro-task-status", map[string]string{
+				"taskId": id, "from": string(oldStatus), "to": string(t.Status),
+			}); err != nil {
+				return err
+			}
 		}
 		if t.Owner != oldOwner || t.Status == model.StatusCompleted || t.Status == model.StatusSuperseded {
 			if err := cancelTaskCheckpoints(ctx, tx, team, t.ID, now, "Task owner changed or task closed; register a new checkpoint if needed"); err != nil {

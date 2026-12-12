@@ -65,6 +65,7 @@ type Server struct {
 	log         *slog.Logger
 	appServer   *appserver.Manager
 	transcripts *transcript.Store
+	deliverer   *Deliverer
 	// runDataDir and workerBin configure the agents it starts (SetRunner).
 	runDataDir, workerBin string
 	startedAt             time.Time
@@ -93,6 +94,7 @@ func New(s *store.Store, log *slog.Logger) *Server {
 		conduct: conductors{running: map[string]context.CancelFunc{}}, instSync: newInstructionSync(),
 		bgCtx: bgCtx, bgCancel: bgCancel}
 	srv.instSync.sync = srv.syncAgentInstructions
+	srv.deliverer = NewDeliverer(s, srv.hub, srv.appServer, log)
 	s.OnChange = srv.hub.Notify
 	srv.routes()
 	return srv
@@ -298,6 +300,8 @@ func (s *Server) routes() {
 	s.joinRoutes(m)
 	s.planRoutes()
 	s.checkpointRoutes()
+	s.scheduleRoutes()
+	s.retroRoutes()
 	s.costRoutes(m)
 	s.chatRoutes()
 	s.vikunjaSettingsRoutes()
@@ -438,6 +442,11 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	team, id := r.PathValue("team"), r.PathValue("id")
+	if in.ReporterRunID != "" && in.Caller != "" && in.Caller != store.OperatorInbox {
+		if inst, ok := s.appServer.Get(team + "/" + in.Caller); ok && inst.RunID() == in.ReporterRunID {
+			in = in.WithTurn(inst.ActiveTurn())
+		}
+	}
 	var before model.Task
 	logEnabled := s.log.Enabled(r.Context(), slog.LevelInfo)
 	if logEnabled {
@@ -699,6 +708,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		"runningAgents": runningCount,
 		"dbBytes":       dbBytes,
 		"walBytes":      walBytes,
+		"delivery":      s.deliverer.metrics(),
 	})
 }
 

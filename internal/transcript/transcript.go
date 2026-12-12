@@ -5,10 +5,12 @@ package transcript
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -26,6 +28,8 @@ const (
 	// DefaultMaxMessagesPerAgent is how many recent messages Maintain keeps per
 	// (team, agent).
 	DefaultMaxMessagesPerAgent = 2000
+	// DefaultProtectedRuns keeps all recorded messages for the newest runs.
+	DefaultProtectedRuns = 5
 	// DefaultSessionRetention is how long ended sessions are kept before pruning.
 	DefaultSessionRetention = 30 * 24 * time.Hour
 )
@@ -114,8 +118,21 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_team_agent ON messages(team, agent, id);
 CREATE INDEX IF NOT EXISTS idx_messages_team_agent_thread ON messages(team, agent, thread_id, id);
+CREATE INDEX IF NOT EXISTS idx_messages_team_agent_run ON messages(team, agent, run_id, id);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, id);
 CREATE INDEX IF NOT EXISTS idx_sessions_team_agent_id ON sessions(team, agent, id);
+CREATE INDEX IF NOT EXISTS idx_messages_team_created ON messages(team, created_at);
+CREATE TABLE IF NOT EXISTS run_stats (
+	team TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	run_id TEXT NOT NULL,
+	thread_id TEXT NOT NULL,
+	started_at TEXT NOT NULL,
+	ended_at TEXT NOT NULL,
+	body TEXT NOT NULL,
+	PRIMARY KEY(team,agent,run_id)
+);
+CREATE INDEX IF NOT EXISTS idx_run_stats_team_ended ON run_stats(team,ended_at);
 `
 
 // Open creates or opens the transcript SQLite database at path.
@@ -247,10 +264,21 @@ func (s *Store) EndSession(ctx context.Context, team, agent, runID string) error
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `
 UPDATE sessions SET ended_at = ? WHERE team = ? AND agent = ? AND run_id = ? AND ended_at = ''
 `, nowTS(), team, agent, runID)
-	return err
+	if err != nil {
+		return err
+	}
+	if err = summarizeRun(ctx, tx, team, agent, runID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // AppendMessage inserts one conversation message into the transcript database,
@@ -265,6 +293,15 @@ func (s *Store) AppendMessage(ctx context.Context, msg Message) error {
 	if msg.Metadata == "" {
 		msg.Metadata = "{}"
 	}
+	if msg.Role == "tool" {
+		var meta map[string]any
+		if err := json.Unmarshal([]byte(msg.Metadata), &meta); err == nil && meta != nil {
+			meta["outputBytes"] = len(msg.Content)
+			if data, err := json.Marshal(meta); err == nil {
+				msg.Metadata = string(data)
+			}
+		}
+	}
 	msg.Content = truncateContent(msg.Content, maxContentBytesForRole(msg.Role))
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -278,53 +315,119 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 // ListMessages returns the most recent limit messages for an agent (optionally
 // filtered by threadID), ordered chronologically from oldest to newest.
 func (s *Store) ListMessages(ctx context.Context, team, agent, threadID string, limit int) ([]Message, error) {
-	if s == nil || s.db == nil {
-		return []Message{}, nil
+	out, _, err := s.ReadMessages(ctx, team, agent, MessageFilter{ThreadID: threadID, Limit: limit})
+	return out, err
+}
+
+type MessageFilter struct {
+	ThreadID string
+	RunID    string
+	BeforeID int64
+	Limit    int
+}
+
+type TurnTiming struct {
+	StartedAt string `json:"startedAt,omitempty"`
+	EndedAt   string `json:"endedAt,omitempty"`
+	Status    string `json:"status,omitempty"`
+}
+
+// TurnTimings includes both boundaries even when a turn spans page boundaries.
+func (s *Store) TurnTimings(ctx context.Context, team, agent, runID string, messages []Message) (map[string]TurnTiming, error) {
+	timings := map[string]TurnTiming{}
+	args := []any{team, agent, runID}
+	for _, msg := range messages {
+		if msg.TurnID != "" {
+			if _, ok := timings[msg.TurnID]; !ok {
+				timings[msg.TurnID] = TurnTiming{}
+				args = append(args, msg.TurnID)
+			}
+		}
 	}
+	if len(timings) == 0 {
+		return timings, nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(timings)), ",")
+	rows, err := s.db.QueryContext(ctx, `
+SELECT turn_id, kind, created_at, content FROM messages
+WHERE team = ? AND agent = ? AND run_id = ?
+  AND kind IN ('turnStarted', 'turnCompleted') AND turn_id IN (`+marks+`)
+ORDER BY id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, kind, at, content string
+		if err := rows.Scan(&id, &kind, &at, &content); err != nil {
+			return nil, err
+		}
+		timing := timings[id]
+		if kind == "turnStarted" && timing.StartedAt == "" {
+			timing.StartedAt = at
+		}
+		if kind == "turnCompleted" {
+			timing.EndedAt, timing.Status = at, content
+		}
+		timings[id] = timing
+	}
+	return timings, rows.Err()
+}
+
+// ReadMessages returns one page in conversation order and the cursor for older items.
+func (s *Store) ReadMessages(ctx context.Context, team, agent string, filter MessageFilter) ([]Message, int64, error) {
+	if s == nil || s.db == nil {
+		return []Message{}, 0, nil
+	}
+	limit := filter.Limit
 	if limit <= 0 {
 		limit = 100
 	}
 	if limit > 1000 {
 		limit = 1000
 	}
-	var rows *sql.Rows
-	var err error
-	if threadID != "" {
-		rows, err = s.db.QueryContext(ctx, `
+	query := `
 SELECT id, team, agent, run_id, thread_id, turn_id, item_id, role, kind, content, metadata, created_at
 FROM (
 	SELECT id, team, agent, run_id, thread_id, turn_id, item_id, role, kind, content, metadata, created_at
 	FROM messages
-	WHERE team = ? AND agent = ? AND thread_id = ?
-	ORDER BY id DESC
-	LIMIT ?
-) ORDER BY id ASC
-`, team, agent, threadID, limit)
-	} else {
-		rows, err = s.db.QueryContext(ctx, `
-SELECT id, team, agent, run_id, thread_id, turn_id, item_id, role, kind, content, metadata, created_at
-FROM (
-	SELECT id, team, agent, run_id, thread_id, turn_id, item_id, role, kind, content, metadata, created_at
-	FROM messages
-	WHERE team = ? AND agent = ?
-	ORDER BY id DESC
-	LIMIT ?
-) ORDER BY id ASC
-`, team, agent, limit)
+	WHERE team = ? AND agent = ?`
+	args := []any{team, agent}
+	if filter.ThreadID != "" {
+		query += " AND thread_id = ?"
+		args = append(args, filter.ThreadID)
 	}
+	if filter.RunID != "" {
+		query += " AND run_id = ?"
+		args = append(args, filter.RunID)
+	} else {
+		query += " AND kind NOT IN ('turnStarted', 'turnCompleted')"
+	}
+	query += " AND kind NOT IN ('turnUsage','toolStarted')"
+	if filter.BeforeID > 0 {
+		query += " AND id < ?"
+		args = append(args, filter.BeforeID)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY id DESC LIMIT ?) ORDER BY id ASC", append(args, limit+1)...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []Message{}
 	for rows.Next() {
 		var m Message
 		if err := rows.Scan(&m.ID, &m.Team, &m.Agent, &m.RunID, &m.ThreadID, &m.TurnID, &m.ItemID, &m.Role, &m.Kind, &m.Content, &m.Metadata, &m.CreatedAt); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(out) > limit {
+		return out[1:], out[1].ID, nil
+	}
+	return out, 0, nil
 }
 
 // ListSessions returns recorded sessions for an agent, newest first.
@@ -374,7 +477,7 @@ LIMIT ?
 // Maintain prunes messages beyond maxMessagesPerAgent per (team, agent), trims
 // oversized historical messages, removes aged ended sessions, checkpoints the
 // WAL, and vacuums when significant free space can be reclaimed.
-func (s *Store) Maintain(ctx context.Context, maxMessagesPerAgent int, sessionRetention time.Duration) (MaintenanceStats, error) {
+func (s *Store) Maintain(ctx context.Context, maxMessagesPerAgent int, sessionRetention time.Duration, protectedRuns int) (MaintenanceStats, error) {
 	var stats MaintenanceStats
 	if s == nil || s.db == nil {
 		return stats, nil
@@ -383,50 +486,26 @@ func (s *Store) Maintain(ctx context.Context, maxMessagesPerAgent int, sessionRe
 	defer s.writeMu.Unlock()
 
 	if maxMessagesPerAgent > 0 {
-		type key struct{ team, agent string }
-		rows, err := s.db.QueryContext(ctx, `
-SELECT team, agent FROM messages GROUP BY team, agent HAVING COUNT(*) > ?
-`, maxMessagesPerAgent)
+		res, err := s.db.ExecContext(ctx, `
+WITH protected AS (
+	SELECT team, agent, run_id FROM (
+		SELECT team, agent, run_id, ROW_NUMBER() OVER (PARTITION BY team, agent ORDER BY id DESC) AS rn FROM sessions
+	) WHERE rn <= ?
+), excess AS (
+	SELECT id FROM (
+		SELECT id, team, agent, run_id, ROW_NUMBER() OVER (PARTITION BY team, agent ORDER BY id DESC) AS rn FROM messages
+	) AS m WHERE rn > ? AND NOT EXISTS (
+		SELECT 1 FROM protected p WHERE p.team = m.team AND p.agent = m.agent AND p.run_id = m.run_id
+	)
+)
+DELETE FROM messages WHERE id IN (SELECT id FROM excess)
+`, protectedRuns, maxMessagesPerAgent)
 		if err != nil {
 			return stats, err
 		}
-		var over []key
-		for rows.Next() {
-			var k key
-			if err := rows.Scan(&k.team, &k.agent); err != nil {
-				_ = rows.Close()
-				return stats, err
-			}
-			over = append(over, k)
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
+		stats.MessagesDeleted, err = res.RowsAffected()
+		if err != nil {
 			return stats, err
-		}
-		_ = rows.Close()
-
-		for _, k := range over {
-			var cutoff int64
-			err := s.db.QueryRowContext(ctx, `
-SELECT id FROM messages
-WHERE team = ? AND agent = ?
-ORDER BY id DESC
-LIMIT 1 OFFSET ?
-`, k.team, k.agent, maxMessagesPerAgent-1).Scan(&cutoff)
-			if err == sql.ErrNoRows {
-				continue
-			}
-			if err != nil {
-				return stats, err
-			}
-			res, err := s.db.ExecContext(ctx, `
-DELETE FROM messages WHERE team = ? AND agent = ? AND id < ?
-`, k.team, k.agent, cutoff)
-			if err != nil {
-				return stats, err
-			}
-			n, _ := res.RowsAffected()
-			stats.MessagesDeleted += n
 		}
 	}
 
@@ -478,8 +557,12 @@ LIMIT 200
 		res, err := s.db.ExecContext(ctx, `
 DELETE FROM sessions
 WHERE ended_at != '' AND ended_at < ?
-  AND id NOT IN (SELECT MAX(id) FROM sessions GROUP BY team, agent)
-`, cutoffTS)
+  AND id NOT IN (
+	SELECT id FROM (
+		SELECT id, ROW_NUMBER() OVER (PARTITION BY team, agent ORDER BY id DESC) AS rn FROM sessions
+	) WHERE rn <= ?
+  )
+`, cutoffTS, max(protectedRuns, 1))
 		if err != nil {
 			return stats, err
 		}

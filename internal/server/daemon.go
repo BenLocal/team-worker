@@ -147,6 +147,7 @@ func Run(ctx context.Context, opts Options) error {
 	})
 	workers.Go(func() { handler.runMemory(baseCtx) })
 	workers.Go(func() { runCheckpoints(baseCtx, st, log) })
+	workers.Go(func() { handler.runSchedules(baseCtx) })
 	workers.Go(func() { runVikunjaHooks(baseCtx, st, log) })
 	workers.Go(func() { runMaintenance(baseCtx, st, handler.transcripts, log) })
 	workers.Go(func() { runCostSync(baseCtx, handler, st, log) })
@@ -156,7 +157,7 @@ func Run(ctx context.Context, opts Options) error {
 		ann.Hub = handler.hub
 		ann.Run(baseCtx)
 	})
-	workers.Go(func() { NewDeliverer(st, handler.hub, handler.AppServer(), log).Run(baseCtx) })
+	workers.Go(func() { handler.deliverer.Run(baseCtx) })
 	workers.Go(func() { NewHookRunner(st, handler.hub, log).Run(baseCtx) })
 	workers.Go(func() {
 		boardURL := strings.TrimRight(os.Getenv("TEAM_WORKER_WEB_URL"), "/")
@@ -214,7 +215,7 @@ func runMaintenance(ctx context.Context, st *store.Store, ts *transcript.Store, 
 				"vikunja_deleted", stats.VikunjaDeleted, "idempotency_deleted", stats.IdempotencyDeleted)
 		}
 		if ts != nil {
-			tstats, err := ts.Maintain(ctx, transcript.DefaultMaxMessagesPerAgent, transcript.DefaultSessionRetention)
+			tstats, err := ts.Maintain(ctx, transcript.DefaultMaxMessagesPerAgent, transcript.DefaultSessionRetention, transcript.DefaultProtectedRuns)
 			if err != nil {
 				if ctx.Err() == nil {
 					log.Warn("transcript maintenance", "err", err)

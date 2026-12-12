@@ -86,6 +86,32 @@ async function waitText(locator, re, ms = 20000) {
     const final = await feed.innerText();
     assert.equal((final.match(/part0 part1/g) || []).length, 1, "streamed reply shown twice:\n" + final);
     console.log("PASS: Load more during streaming keeps the reply, shown once");
+
+    // 3. A saved run shows turn boundaries and stays independent of the live feed.
+    await waitText(status, /waiting/);
+    const recent = JSON.parse(cli("--json", "agent", "transcript", "demo", "alice"));
+    const runSelect = card.getByRole("combobox", { name: "Conversation run" });
+    await runSelect.selectOption(recent.sessions[0].runId);
+    await waitText(feed.locator(".conv-replay-turn").last(), /\([0-9.]+ s\).*completed/);
+    await waitText(feed, /part9/);
+    cli("inbox", "send", "demo", "alice", "during-replay");
+    const metricsURL = url + "/v1/metrics";
+    const headers = { Authorization: "Bearer " + env.TEAM_WORKER_API_KEY };
+    const until = Date.now() + 10000;
+    let delivery;
+    do {
+      const response = await context.request.get(metricsURL, { headers });
+      assert.equal(response.status(), 200);
+      delivery = (await response.json()).delivery;
+      if (delivery.turnStarts >= 3) break;
+      await sleep(100);
+    } while (Date.now() < until);
+    assert.ok(delivery.turnStarts >= 3 && delivery.messages >= 3 && delivery.latencySamples >= 3,
+      "delivery metrics did not record real inbox messages: " + JSON.stringify(delivery));
+    assert.doesNotMatch(await feed.innerText(), /during-replay/);
+    await runSelect.selectOption("");
+    await waitText(feed, /during-replay/);
+    console.log("PASS: run replay shows duration and live delivery records metrics");
   } finally {
     if (browser) await browser.close();
     try { cli("team", "cleanup", "demo", "--force"); } catch {}

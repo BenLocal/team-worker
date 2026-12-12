@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/benlocal/team-worker/internal/appserver"
 	"github.com/benlocal/team-worker/internal/model"
 	"github.com/benlocal/team-worker/internal/store"
 )
@@ -197,7 +198,10 @@ func FuzzBlockedAgentDeliveryAndEscalation(f *testing.F) {
 			Log:   slog.New(slog.DiscardHandler),
 			Now:   func() time.Time { return now },
 			Alive: func(model.Agent) bool { return true },
-			Send:  func(context.Context, model.Agent, string) error { pasted++; return nil },
+			Send: func(context.Context, model.Agent, string) (appserver.DeliveryMode, error) {
+				pasted++
+				return appserver.DeliveryStart, nil
+			},
 		}
 		var dst deliveryState
 		d.deliver(ctx, model.Agent{Team: "demo", Name: target, RunID: "r1"}, &dst)

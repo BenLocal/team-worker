@@ -110,7 +110,17 @@ func newHandler(c *client.Client, terminals http.Handler) http.Handler {
 		if limit > 1000 {
 			limit = 1000
 		}
-		out, err := c.AgentTranscript(r.Context(), r.PathValue("team"), r.PathValue("name"), r.URL.Query().Get("thread_id"), limit)
+		q := r.URL.Query()
+		filter := client.TranscriptQuery{ThreadID: q.Get("thread_id"), RunID: q.Get("run_id"), Limit: limit}
+		if raw := q.Get("before_id"); raw != "" {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || n <= 0 {
+				reply(w, nil, &client.APIError{Status: http.StatusBadRequest, Msg: "before_id must be a positive integer"})
+				return
+			}
+			filter.BeforeID = n
+		}
+		out, err := c.AgentTranscriptPage(r.Context(), r.PathValue("team"), r.PathValue("name"), filter)
 		reply(w, out, err)
 	})
 	return mux

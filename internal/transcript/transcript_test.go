@@ -153,7 +153,7 @@ VALUES ('demo', 'alice', 'run-new', 'thr-new', 'tool', 'commandExecution', ?, '{
 		t.Fatal(err)
 	}
 
-	stats, err := st.Maintain(ctx, 10, 30*24*time.Hour)
+	stats, err := st.Maintain(ctx, 10, 30*24*time.Hour, 0)
 	if err != nil {
 		t.Fatalf("Maintain: %v", err)
 	}
@@ -189,4 +189,60 @@ VALUES ('demo', 'alice', 'run-new', 'thr-new', 'tool', 'commandExecution', ?, '{
 		})
 	}
 	wg.Wait()
+}
+
+func TestRunReplayFiltersResumedThreadsAndPreservesRecentRuns(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "replay.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := t.Context()
+	start, end := "2025-10-01T00:00:00Z", "2025-10-01T00:00:05Z"
+	for _, id := range []string{"pruned", "older", "newer"} {
+		if err := st.UpsertSession(ctx, Session{
+			Team: "demo", Agent: "alice", RunID: id, ThreadID: "resumed", StartedAt: start, EndedAt: end,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range []struct{ kind, content, at string }{
+			{"turnStarted", "", start}, {"prompt", id, start}, {"agentMessage", id, end}, {"turnCompleted", "completed", end},
+		} {
+			if err := st.AppendMessage(ctx, Message{
+				Team: "demo", Agent: "alice", RunID: id, ThreadID: "resumed", TurnID: "same-turn",
+				Role: "system", Kind: item.kind, Content: item.content, CreatedAt: item.at,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := st.Maintain(ctx, 1, 24*time.Hour, 2); err != nil {
+		t.Fatal(err)
+	}
+	filter := MessageFilter{ThreadID: "resumed", RunID: "older", Limit: 2}
+	latest, cursor, err := st.ReadMessages(ctx, "demo", "alice", filter)
+	if err != nil || cursor <= 0 || len(latest) != 2 || latest[0].Content != "older" || latest[1].Kind != "turnCompleted" {
+		t.Fatalf("latest page: %+v, next cursor %d, %v", latest, cursor, err)
+	}
+	times, err := st.TurnTimings(ctx, "demo", "alice", filter.RunID, latest)
+	if got := times["same-turn"]; err != nil || got.StartedAt != start || got.EndedAt != end || got.Status != "completed" {
+		t.Fatalf("turn timing with start on older page: %+v, %v", times, err)
+	}
+	filter.BeforeID = cursor
+	older, cursor, err := st.ReadMessages(ctx, "demo", "alice", filter)
+	if err != nil || cursor != 0 || len(older) != 2 || older[0].Kind != "turnStarted" || older[1].Content != "older" || older[1].ID >= latest[0].ID {
+		t.Fatalf("older page: %+v, next cursor %d, %v", older, cursor, err)
+	}
+	sessions, err := st.ListSessionSummaries(ctx, "demo", "alice", 20)
+	if err != nil || len(sessions) != 2 || sessions[1].RunID != "older" {
+		t.Fatalf("protected session summaries: %+v, %v", sessions, err)
+	}
+	removed, _, err := st.ReadMessages(ctx, "demo", "alice", MessageFilter{RunID: "pruned"})
+	if err != nil || len(removed) != 0 {
+		t.Fatalf("unprotected old messages: %+v, %v", removed, err)
+	}
+	recent, err := st.ListMessages(ctx, "demo", "alice", "resumed", 20)
+	if err != nil || len(recent) != 4 {
+		t.Fatalf("thread history should hide turn markers: %+v, %v", recent, err)
+	}
 }
