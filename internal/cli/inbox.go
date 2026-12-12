@@ -61,7 +61,7 @@ func (a *app) inboxSendCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&key, "key", "k", "", "Optional routing key")
-	cmd.Flags().StringVar(&msgType, "type", "message", "Message type")
+	cmd.Flags().StringVar(&msgType, "type", "message", "Message type (operator_question and operator_reply require --key)")
 	cmd.Flags().StringVarP(&from, "from", "f", "", "Override sender name (default: from env identity)")
 	return cmd
 }
@@ -131,7 +131,7 @@ func (a *app) inboxReceiveCmd() *cobra.Command {
 					return
 				}
 				for _, m := range msgs {
-					fmt.Fprintf(w, "[%s] %s from=%s : %s\n", formatTimestamp(m.Timestamp), m.Type, m.From, m.Content)
+					fmt.Fprintf(w, "[%s] %s from=%s : %s\n", formatTimestamp(m.Timestamp), messageLabel(m), m.From, m.Content)
 				}
 			})
 			return nil
@@ -159,7 +159,7 @@ func (a *app) inboxPeekCmd() *cobra.Command {
 			a.emit(data, func(w io.Writer) {
 				fmt.Fprintf(w, "Pending messages: %d\n", len(msgs))
 				for _, m := range msgs {
-					fmt.Fprintf(w, "  [%s] %s from=%s : %s\n", formatTimestamp(m.Timestamp), m.Type, m.From,
+					fmt.Fprintf(w, "  [%s] %s from=%s : %s\n", formatTimestamp(m.Timestamp), messageLabel(m), m.From,
 						truncate(m.Content, 80))
 				}
 			})
@@ -190,7 +190,7 @@ func (a *app) inboxLogCmd() *cobra.Command {
 					if to == "" {
 						to = "all"
 					}
-					fmt.Fprintf(w, "  [%s] %s → %s (%s): %s\n", formatTimestamp(m.Timestamp), m.From, to, m.Type,
+					fmt.Fprintf(w, "  [%s] %s → %s (%s): %s\n", formatTimestamp(m.Timestamp), m.From, to, messageLabel(m),
 						truncate(m.Content, 120))
 				}
 			})
@@ -256,7 +256,7 @@ func (a *app) printWatched(m model.Message) {
 		printJSONLine(a.out, m)
 		return
 	}
-	fmt.Fprintf(a.out, "[%s] %s from=%s : %s\n", formatTimestamp(m.Timestamp), m.Type, m.From, m.Content)
+	fmt.Fprintf(a.out, "[%s] %s from=%s : %s\n", formatTimestamp(m.Timestamp), messageLabel(m), m.From, m.Content)
 }
 
 func (a *app) runCallback(command string, m model.Message) {
@@ -274,4 +274,11 @@ func (a *app) runCallback(command string, m model.Message) {
 	if err := cmd.Run(); err != nil {
 		fmt.Fprintf(a.errOut, "[warn] exec callback failed: %v\n", err)
 	}
+}
+
+func messageLabel(m model.Message) string {
+	if m.Type == "operator_question" || m.Type == "operator_reply" {
+		return string(m.Type) + " [" + m.Key + "]"
+	}
+	return string(m.Type)
 }

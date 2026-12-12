@@ -98,6 +98,9 @@ func (s *Store) Send(ctx context.Context, team string, in SendInput) (model.Mess
 		if err != nil {
 			return err
 		}
+		if err := trackQuestion(ctx, tx, team, msg); err != nil {
+			return err
+		}
 		if err := deliver(ctx, tx, team, inbox, msg); err != nil {
 			return err
 		}
@@ -129,6 +132,9 @@ type BroadcastInput struct {
 
 // Broadcast sends one message to every member inbox except the sender's.
 func (s *Store) Broadcast(ctx context.Context, team string, in BroadcastInput) ([]model.Message, error) {
+	if in.Type == "operator_question" || in.Type == "operator_reply" {
+		return nil, invalidf("Questions and replies require a direct message")
+	}
 	if in.Type == "" {
 		in.Type = "broadcast"
 	}

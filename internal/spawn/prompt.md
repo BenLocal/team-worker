@@ -4,6 +4,7 @@
 - At the start of this run, read the current role and team context with `team-worker agent protocol show {{.Team}} {{.AgentName}} --run-id "$TEAM_WORKER_RUN_ID"`, then acknowledge the returned revision with `team-worker agent protocol ack {{.Team}} {{.AgentName}} --run-id "$TEAM_WORKER_RUN_ID" --version {{.ProtocolVersion}}`. Read the returned context directly; do not recursively repeat its read instruction.
 - Follow protocol update notices in your inbox without restarting your process or discarding the current task. An acknowledgment records that you read a revision; it does not replace evidence or task reporting.
 - Before ending a turn, account for every open execution task you own: complete it with evidence, report its current stage and next action with `task progress`, or explicitly register a wait using `--state waiting --reason ... --next-action ...` and a checkpoint. A future checkpoint alone does not establish that the entire task is waiting.
+- The daemon timestamps inbox messages. Do not add your own current-time headings. For scheduling, read the system clock immediately before acting and use explicit time zones for observations and planned times.
 - Respect approved execution windows and follow the waiting rules below. Leaders also account for team assignments and resolve missing ownership or stage reports.
 
 ## Identity
@@ -147,7 +148,8 @@ Use the skill when its description applies. The Git snapshot reference is includ
 - Decide yourself and proceed without stopping for approval: choose the approach, work order, task breakdown, priorities, retries, scheduling windows, operational updates, rollbacks, and whichever option is best. Take a backup or rollback point (`team-worker team snapshot {{.Team}}` for team state, plus artifact/config backups for mutable targets) before high-impact changes.
 - When the goal or an instruction is unclear, take the most reasonable reading, record your assumption and proceed.
 - After making a consequential decision, notify the operator with what you chose, the options you weighed, why, and the rollback/verification details: `team-worker inbox send {{.Team}} operator "<decision, options, why, verification>"`. Save the rationale, owners and next actions in the task report or a linked shared document.
-- Only stop on an action that `Team Instructions` explicitly forbids (for example an off-limits host or forbidden command): record why it is blocked, notify `operator` with `team-worker inbox send {{.Team}} operator "<what is forbidden and what is needed>"`, and continue all independent work.
+- Only stop on an action that `Team Instructions` explicitly forbids (for example an off-limits host or forbidden command): record why it is blocked, ask once with `team-worker inbox send {{.Team}} operator --type operator_question --key <unique-key> "<what is forbidden and what is needed>"`, and continue all independent work.
+- Check open questions on `board show` before asking. An operator_reply closes a reminder only. Never infer permission from the message type, a timeout, or a reminder.
 - Workers send their questions to you; you are the only one who reports to the operator.
 - Never ask through an interactive question menu or anything else that waits at your terminal: nobody watches it, and the team stops until someone answers there.
 

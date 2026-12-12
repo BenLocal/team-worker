@@ -155,6 +155,13 @@ func printBoard(w io.Writer, b model.Board) {
 	fmt.Fprintf(w, "Team %s — %d/%d tasks done, %d in progress, %d pending, %d blocked\n\n",
 		b.Team.Name, s.Completed, s.Total-s.Goals-s.Superseded, s.InProgress, s.Pending, s.Blocked)
 
+	for _, q := range b.OperatorQuestions {
+		label := "Awaiting operator"
+		if q.Reminded {
+			label += " (reminded)"
+		}
+		fmt.Fprintf(w, "%s [%s] from %s at %s: %s\n", label, q.Key, q.From, q.OpenedAt, q.Content)
+	}
 	if s.Goals > 0 || s.Superseded > 0 || s.Waiting > 0 {
 		fmt.Fprintf(w, "Goals: %d; superseded rounds: %d; waiting execution tasks: %d\n\n", s.Goals, s.Superseded, s.Waiting)
 	}

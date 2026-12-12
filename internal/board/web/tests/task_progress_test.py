@@ -278,6 +278,34 @@ def run_browser(cli, m):
             page.get_by_label("Access key").fill(m["key"])
             page.get_by_role("button", name="Sign in").click()
             page.wait_for_load_state("networkidle")
+            cli(
+                "inbox",
+                "send",
+                "demo",
+                "operator",
+                "Choose a window",
+                "--type",
+                "operator_question",
+                "--key",
+                "window-1",
+            )
+            pending = page.locator("#operator-questions")
+            expect(pending).to_contain_text("Choose a window")
+            expect(pending).to_contain_text("window-1")
+            cli(
+                "inbox",
+                "send",
+                "demo",
+                "leader",
+                "Skip this window",
+                "--from",
+                "operator",
+                "--type",
+                "operator_reply",
+                "--key",
+                "window-1",
+            )
+            expect(pending).to_be_hidden()
             queue = page.get_by_role("region", name="Open acceptance")
             expect(queue).to_contain_text("Live caption delivery")
             expect(queue).to_contain_text("Work delivered")

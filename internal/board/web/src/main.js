@@ -416,6 +416,7 @@ function buildMain() {
     el("div", { class: "view", id: "view-board", role: "tabpanel", "aria-labelledby": "tab-board", hidden: state.view !== "board" },
     el("section", { class: "tasks", "aria-label": "Tasks" },
       el("div", { class: "harness", id: "harness", hidden: true }),
+      el("section", { class: "acceptance-queue", id: "operator-questions", "aria-label": "Awaiting operator", hidden: true }),
       el("section", { class: "acceptance-queue", id: "acceptance-queue", "aria-label": "Open acceptance", hidden: true }),
       el("div", { class: "stats", id: "stats", role: "list", "aria-label": "Team summary" }),
       el("section", { class: "goals", id: "goals", "aria-label": "Long-term goals", hidden: true }),
@@ -766,6 +767,16 @@ function renderResults(board) {
 }
 
 function renderTasks(board) {
+  const questions = board.operatorQuestions || [];
+  if (changed("operator-questions", questions)) {
+    const queue = $("operator-questions");
+    queue.hidden = !questions.length;
+    queue.replaceChildren(el("h2", {}, `Awaiting operator (${questions.length})`), ...questions.map((q) =>
+      el("div", { class: "acceptance-entry" },
+        el("strong", {}, q.key + (q.reminded ? " · Reminder sent" : "")),
+        el("span", { class: "muted" }, " · " + q.from + " · " + new Date(q.openedAt).toLocaleString()),
+        el("p", {}, q.content))));
+  }
   renderAcceptanceQueue(board);
   if (!changed("tasks", [board.tasks, state.doneShown])) return;
   const scroll = {};

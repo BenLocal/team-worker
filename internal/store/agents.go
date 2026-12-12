@@ -343,6 +343,9 @@ func (s *Store) Board(ctx context.Context, team string, messageLimit int) (model
 		return b, err
 	}
 	b.Stats = computeTaskStats(b.Tasks)
+	if b.OperatorQuestions, err = openQuestions(ctx, rdb, team); err != nil {
+		return b, err
+	}
 	if b.Messages, err = messageLog(ctx, rdb, team, messageLimit, ""); err != nil {
 		return b, err
 	}

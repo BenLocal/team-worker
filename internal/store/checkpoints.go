@@ -323,7 +323,7 @@ func checkpointMessage(ctx context.Context, tx *sql.Tx, cp model.Checkpoint, to,
 // Every tick queries persisted deadlines, including those missed during downtime.
 func (s *Store) AdvanceCheckpoints(ctx context.Context) error {
 	var due bool
-	if err := s.readDB().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM checkpoints WHERE next_at<=?)", s.Now().UnixMilli()).Scan(&due); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM checkpoints WHERE next_at<=?1) OR EXISTS(SELECT 1 FROM operator_questions WHERE remind_at<=?1)", s.Now().UnixMilli()).Scan(&due); err != nil {
 		return err
 	}
 	if !due {
@@ -331,6 +331,9 @@ func (s *Store) AdvanceCheckpoints(ctx context.Context) error {
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
 		now := s.Now()
+		if err := remindQuestion(ctx, tx, now, s.timestamp()); err != nil {
+			return err
+		}
 		rows, err := tx.QueryContext(ctx, `SELECT c.body,COALESCE(CASE WHEN m.user_name='' THEN m.name ELSE m.user_name || '_' || m.name END,'operator')
    FROM checkpoints c JOIN teams t ON t.name=c.team
    LEFT JOIN members m ON m.team=t.name AND m.agent_id=t.lead_agent_id

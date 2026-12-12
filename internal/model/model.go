@@ -61,6 +61,7 @@ var messageTypes = map[MessageType]bool{
 	"message": true, "join_request": true, "join_approved": true, "join_rejected": true,
 	"plan_approval_request": true, "plan_approved": true, "plan_rejected": true,
 	"shutdown_request": true, "shutdown_approved": true, "shutdown_rejected": true,
+	"operator_question": true, "operator_reply": true,
 	"idle": true, "broadcast": true,
 }
 
@@ -281,12 +282,21 @@ type BoardMember struct {
 	Agent      *Agent     `json:"agent,omitempty"`
 }
 
+type OperatorQuestion struct {
+	Key      string `json:"key"`
+	From     string `json:"from"`
+	Content  string `json:"content"`
+	OpenedAt string `json:"openedAt"`
+	Reminded bool   `json:"reminded"`
+}
+
 type Board struct {
-	Team     Team          `json:"team"`
-	Members  []BoardMember `json:"members"`
-	Tasks    []Task        `json:"tasks"`
-	Stats    TaskStats     `json:"taskSummary"`
-	Messages []Message     `json:"messages"`
+	OperatorQuestions []OperatorQuestion `json:"operatorQuestions,omitempty"`
+	Team              Team               `json:"team"`
+	Members           []BoardMember      `json:"members"`
+	Tasks             []Task             `json:"tasks"`
+	Stats             TaskStats          `json:"taskSummary"`
+	Messages          []Message          `json:"messages"`
 }
 
 var identifierRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
